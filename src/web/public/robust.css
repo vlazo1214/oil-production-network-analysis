@@ -1,0 +1,29 @@
+/* Robustness tab styles */
+.rob-approach ol { margin: 6px 0 10px; padding-left: 20px; color: var(--muted, #8d9dab); line-height: 1.5; }
+.rob-approach li b { color: #e6edf3; }
+.rdelta { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: .9em; background: #263441; color: #8d9dab; }
+.rdelta.good { background: rgba(123, 211, 137, .16); color: #7bd389; }
+.rdelta.bad { background: rgba(239, 107, 91, .16); color: #ef6b5b; }
+#rob-eras-table th.sub { font-weight: 400; font-size: .85em; color: #8d9dab; }
+#rob-eras-verdicts { margin-bottom: 14px; }
+.insight.verdict { border-width: 2px; }
+#rob-sens .hit { display: block; margin-bottom: 2px; }
+#rob-sens-table td, #rob-sens-imp td { vertical-align: top; }
+#rob-sens-imp, #rob-rank-note { margin-top: 14px; }
+#rob-rank-note ul { margin: 6px 0; padding-left: 20px; line-height: 1.55; }
+#rob-cmp-wrap { margin-top: 18px; }
+
+/* Simulation vs. reality */
+#rob-real h3 { margin: 14px 0 6px; font-size: 1em; }
+#rob-real .rr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 22px; margin-top: 10px; }
+#rob-real .rr-head { font-weight: 700; padding-bottom: 6px; border-bottom: 2px solid #263441; }
+#rob-real .rr-cell { min-width: 0; padding-bottom: 8px; border-bottom: 1px solid #263441; }
+#rob-real .rr-cell > small, #rob-real .rr-cell b + small { display: block; margin: 2px 0; }
+#rob-real .rr-cell ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; color: #8d9dab; }
+#rob-real .rr-val { font-size: 1.5em; color: #ef6b5b; }
+#rob-real .rr-cell .chart { height: 280px; }
+@media (max-width: 800px) {
+  #rob-real .rr-grid { grid-template-columns: 1fr; }
+  #rob-real .rr-head { display: none; }
+  #rob-real .rr-cell::before { content: attr(data-tag); display: block; font-size: .75em; text-transform: uppercase; letter-spacing: .06em; color: #8d9dab; margin-bottom: 4px; }
+}
