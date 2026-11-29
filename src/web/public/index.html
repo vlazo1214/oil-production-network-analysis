@@ -5,6 +5,8 @@
 <title>Crude oil trade network · 2021–2024</title>
 <meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="robust.css">
+<link rel="stylesheet" href="shock.css">
 </head>
 <body>
 <div id="loading"><div class="drop"></div><p id="loading-text">Connecting to the data service…</p></div>
@@ -64,6 +66,14 @@
 <!-- ============ 3. ROBUSTNESS ============ -->
 <section id="robust" class="tab">
   <p class="lede">Knock countries or trade routes out of the network and measure how much oil demand goes unserved. Every country keeps the same consumption; the rest of the network tries to fill the gap.</p>
+  <div class="panel rob-approach"><h2>How we test it</h2>
+    <ol>
+      <li><b>Each year on its own.</b> The same removals are run on the 2021, 2022, 2023 and 2024 networks.</li>
+      <li><b>Before the fighting:</b> 2021 vs 2022 shows how strong and resilient the network was beforehand.</li>
+      <li><b>After the fighting began:</b> 2023 vs 2024 shows the same for the period afterwards.</li>
+      <li><b>Over four years:</b> 2021 vs 2024 shows how resilience changed overall, and whether the change was larger before or after the fighting.</li>
+    </ol>
+    <p class="hint">Every removal is measured twice: <b>globally</b> (all remaining countries) and <b>locally</b> (only the importers that bought directly from what was removed).</p></div>
   <div class="presets"><span class="lbl">Quick start</span>
     <button class="preset" data-preset="attack"><b>Random failure vs. targeted attack</b><small>Remove countries randomly, or biggest exporters first</small></button>
     <button class="preset" data-preset="full"><b>Which kind of hub matters most?</b><small>Compare four attack strategies</small></button>
@@ -92,18 +102,44 @@
       <div class="chart tall"><canvas id="rob-chart"></canvas></div></div>
     <div class="panel"><h2>Robustness scorecard <small>higher is better</small></h2><div id="rob-table" class="scroll"></div>
       <p class="hint">Score R is the average share of demand still served along the whole curve: 1.00 means nothing was ever lost, 0.00 means everything was.</p></div>
+    <div class="panel"><h2>Before vs. after the fighting <small>2021→2022, 2023→2024, 2021→2024</small></h2>
+      <div id="rob-eras-verdicts" class="insights"></div>
+      <div id="rob-eras-table" class="scroll"></div>
+      <p class="hint">Each change is the difference in score R (▲ more robust, ▼ less robust). “10% short” is the share of countries or routes removed before a tenth of demand goes unmet.</p></div>
+    <div class="panel" id="rob-sens" hidden><h2 id="rob-sens-title">Single removals</h2>
+      <p class="hint" id="rob-sens-desc"></p>
+      <div class="toolbar tight"><div class="field"><span class="lbl">Year</span><div class="seg" id="rob-sens-year"></div></div></div>
+      <div id="rob-sens-table" class="scroll"></div>
+      <div id="rob-sens-legend" class="legend"></div>
+      <div class="chart"><canvas id="rob-sens-chart"></canvas></div>
+      <div id="rob-sens-imp" class="scroll"></div>
+      <div id="rob-cmp-wrap"><h3>Same removals across years</h3>
+        <p class="hint">Global unmet demand when each of the most damaging countries is removed alone, in every year you ran.</p>
+        <div class="chart"><canvas id="rob-cmp-chart"></canvas></div>
+        <div id="rob-rank-note"></div></div></div>
   </div>
 </section>
 
 <!-- ============ 4. SHOCK ============ -->
 <section id="scenario" class="tab">
-  <p class="lede">What if one exporter suddenly sold less? The same shock is applied to each year's network, so you can see whether the world became more or less exposed.</p>
+  <p class="lede">What if some exporters suddenly sold less, or stopped altogether? You can also replay the sanctions, embargoes and pipeline disruptions that actually followed Russia’s invasion of Ukraine. The same shock is applied to each year's network, so you can see who is hurt directly, who is hurt indirectly, and whether the world became more or less exposed before and after the fighting began.</p>
   <form id="sc-form" class="panel steps">
-    <div class="step"><h3><b>1</b>Who stops exporting?</h3>
-      <select id="sc-country" aria-label="Country"></select>
+    <div class="step" id="sc-ev-step" hidden><h3><b>1</b>Replay the war’s real events <small>optional</small></h3>
+      <p class="hint">Tick the sanctions, embargoes and disruptions that followed Russia’s full-scale invasion of Ukraine to apply them to the network. Open an entry to read what happened, who was exempt, how it played out, and the sources. Entries marked “context” complete the story but cannot be simulated.</p>
+      <div class="sel-head"><span class="lbl">Events in this shock</span><button type="button" class="link" id="sc-ev-clear">Clear events</button></div>
+      <div id="sc-ev-sel" class="chips"></div>
+      <ol id="sc-ev" class="tl"></ol>
+      <p class="hint">How events are modelled: each event removes the trade on its routes and stops those routes from growing back, so banned buyers must find other sellers. Russia keeps the barrels it can no longer sell to them, but in the model it only resells them to importers that are left short. In reality most of that crude was redirected to India, China and Türkiye at a discount; that shift is described in the timeline rather than simulated.</p></div>
+    <div class="step"><h3><b>2</b>Who stops exporting? <small>optional when events are chosen</small></h3>
+      <div class="pick"><input type="text" id="sc-pick" list="country-list" placeholder="Search a country to add…" aria-label="Add a country" autocomplete="off"><button type="button" class="chip" id="sc-add">Add</button></div>
+      <p class="hint pick-msg" id="sc-pick-msg"></p>
+      <div id="sc-groups-wrap" hidden><span class="lbl">Or choose a whole group</span><div id="sc-groups" class="chips"></div></div>
+      <div class="sel-head"><span class="lbl">Countries cut off</span><button type="button" class="link" id="sc-clear">Clear all</button></div>
+      <div id="sc-sel" class="chips"></div>
+      <p class="hint pick-msg" id="sc-man-note" hidden></p>
       <div class="presets slim"><button type="button" class="chip" data-red="100">All exports</button><button type="button" class="chip" data-red="50">Half</button><button type="button" class="chip" data-red="25">A quarter</button></div>
-      <label class="slider">Export loss <output id="sc-red-v">100%</output><input type="range" id="sc-red" min="0" max="100" value="100"></label></div>
-    <div class="step"><h3><b>2</b>Which years?</h3><div id="sc-years" class="chips"></div></div>
+      <label class="slider">Export loss for each chosen country <output id="sc-red-v">100%</output><input type="range" id="sc-red" min="0" max="100" value="100"></label></div>
+    <div class="step"><h3><b>3</b>Which years?</h3><div id="sc-years" class="chips"></div></div>
     <details class="adv"><summary>Advanced settings</summary>
       <div class="adv-grid">
         <label>Exporter spare capacity (%)<input type="number" id="sc-surge" value="10" min="0" max="500"><small>How much more than usual a surviving exporter can ship.</small></label>
@@ -112,12 +148,35 @@
     <button class="go" type="submit">Run shock</button>
   </form>
   <div id="sc-out" hidden>
+    <p id="sc-ev-run" class="ev-run" hidden></p>
     <div id="sc-cards" class="stats"></div>
-    <div class="panel"><h2>Global unmet demand, before and after the market adjusts</h2><div class="chart short"><canvas id="sc-chart"></canvas></div></div>
-    <div class="panel"><div class="toolbar tight"><div class="field"><span class="lbl">Year</span><div class="seg" id="sc-year"></div></div>
-      <div class="field"><label class="lbl" for="sc-sort">Rank importers by</label><select id="sc-sort"><option value="direct_pct">share of their demand lost</option><option value="direct_loss">volume lost</option></select></div></div>
+    <div class="panel"><h2>Before vs. after the fighting <small>2021→2022, 2023→2024, 2021→2024</small></h2>
+      <div id="sc-eras"></div>
+      <p class="hint">Each change is a difference in percentage points between the two years. ▲ red = worse for the world, ▼ green = better. Customers are the importers that bought from the cut countries; everyone else only feels the shock through competition for spare capacity.</p></div>
+    <div class="grid-2">
+      <div class="panel"><h2>Global unmet demand, before and after the market adjusts</h2><div class="chart short"><canvas id="sc-chart"></canvas></div></div>
+      <div class="panel"><h2>Direct customers vs. everyone else <small>after adjusting</small></h2><div class="chart short"><canvas id="sc-chart-lr"></canvas></div></div>
+    </div>
+    <div class="panel"><div class="toolbar tight"><div class="field"><span class="lbl">Year shown in the panels below</span><div class="seg" id="sc-year"></div></div></div></div>
+    <div class="panel"><h2>Importers hit hardest <small class="sc-yr"></small></h2>
+      <div class="toolbar tight"><div class="field"><label class="lbl" for="sc-sort">Rank importers by</label><select id="sc-sort"><option value="direct_pct">share of their demand lost</option><option value="direct_loss">volume lost</option></select></div></div>
+      <p class="hint">● marks importers that bought directly from the cut countries.</p>
       <div class="chart tall"><canvas id="sc-chart2"></canvas></div></div>
-    <div class="panel"><h2>Who fills the gap</h2><div id="sc-sup" class="scroll"></div></div>
+    <div class="panel"><h2>Who fills the gap <small class="sc-yr"></small></h2><div id="sc-sup" class="scroll"></div></div>
+    <div class="panel"><h2>Spillover: importers hit without buying from the cut countries <small class="sc-yr"></small></h2>
+      <p class="hint">These importers lost nothing at first, but still end up short because the surviving exporters were busy serving the cut countries’ customers.</p>
+      <div id="sc-spill" class="scroll"></div></div>
+    <div class="panel"><h2>How sensitive is each country? <small class="sc-yr"></small></h2>
+      <p class="hint">Each of the 10 biggest exporters is removed on its own, and we measure how much of each importer’s demand stays unmet after the market adjusts. The average over those 10 removals shows how exposed an importer generally is; the worst case shows which single loss would hurt it most.</p>
+      <p class="hint" id="sc-sens-msg" hidden></p>
+      <div id="sc-sens-body">
+        <div class="chart tall"><canvas id="sc-sens-chart"></canvas></div>
+        <div id="sc-sens-table" class="scroll"></div>
+        <h3 class="sub">The same importers across years</h3>
+        <p class="hint">Average shortfall for the most exposed importers of every year you ran. Compare the bars to see who became more or less sensitive.</p>
+        <div class="chart"><canvas id="sc-sens-cmp"></canvas></div>
+        <div id="sc-sens-eras" class="sens-eras"></div>
+      </div></div>
   </div>
 </section>
 </main>
@@ -125,6 +184,8 @@
 <script src="/vendor/chart/chart.umd.js"></script>
 <script src="/vendor/topojson/topojson-client.min.js"></script>
 <script src="geo.js"></script>
+<script src="robust.js"></script>
+<script src="shock.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

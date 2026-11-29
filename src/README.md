@@ -10,7 +10,8 @@ FastAPI + numpy/scipy/python-igraph backend, Node/Express static server and prox
    The first start aggregates the CSVs and caches the result in `data/cache/` (re-used until a file changes).
 
 Settings (docker-compose.yml): `WEIGHT` = `q` (quantity_tons, default) or `v` (value_kUSD);
-`PRODUCT` = optional exact match on the `product` column if the file holds more than one product.
+`PRODUCT` = optional exact match on the `product` column if the file holds more than one product;
+`YEAR_MIN` / `YEAR_MAX` (default 2021 / 2024) = years kept; rows and files outside the range (e.g. `crude_2020.csv`) are ignored everywhere.
 Rows with missing or non-positive weights, and self-trade, are dropped. Country names come from the file itself.
 Numeric country codes are used as-is; non-numeric codes (e.g. ISO3) are handled too.
 Russia and Ukraine are found by name (falling back to codes 643 / 804).
@@ -21,8 +22,26 @@ Russia and Ukraine are found by name (falling back to codes 643 / 804).
 - After a removal, importers re-source the shortfall from surviving exporters, each shipping at most
   (1 + headroom) × baseline exports, via existing partners or (optionally) any exporter. Iterative proportional allocation.
 - Metrics: unmet demand, share of countries >10% short, delivered volume, largest connected component.
-- Node orders: random (Monte Carlo mean), exports, imports, betweenness, supplier PageRank, optionally re-ranked after each removal.
+- Node orders: random (Monte Carlo mean), exports, imports, betweenness, supplier PageRank, supplier eigenvector centrality
+  (computed on the reversed graph; falls back to PageRank if it does not converge), optionally re-ranked after each removal.
   Edge orders: random, busiest, smallest.
+- **Local vs global:** every robustness curve has a *global* metric (`unmet`, over all surviving countries) and a *local* one
+  (`local`: demand-weighted unmet share among the direct customers of the removed countries, or the receivers of the removed routes).
+  The gap between them is spillover through competition for spare capacity.
+- **Sensitivity** (`/api/sensitivity`): each exporter (or each of the heaviest routes) is removed alone in every year; exporters are
+  ranked by global damage with their local/indirect split and most-hit customers, importers by how short they fall on average
+  when one of the largest exporters disappears.
+- **Groups** (`/api/groups`): predefined country groups (Persian Gulf, Russia & Ukraine, North America, West Africa, former Soviet
+  exporters) for removing several countries together via `/api/scenario`. Scenario results also report retained volume,
+  connectivity, the share of lost volume other exporters replaced, customers (local) vs everyone else (others), and top spillover countries.
+- **Conflict events** (`/api/events`, `server/events.py`): dated Russia–Ukraine war events (sanctions, embargoes, pipeline halts,
+  disruptions) with details and sources; simulatable ones can be passed to `/api/scenario` as `events`. Banned routes are cut and
+  blocked from regrowing while rerouting, so banned buyers must find other sellers; with `redirect` the exporter keeps its capacity
+  and may sell freed barrels elsewhere; offline importers (e.g. Ukraine's refineries) lose their demand. `observed` gives the actual
+  yearly flow on each event's routes. Rerouting is shortage-driven, so freed Russian barrels only go to importers left short; the
+  real shift of Russian crude to India, China and Türkiye shows in `observed` data, not in the simulation.
+- **Eras analysis:** each year is analysed separately and compared in pairs: 2021 vs 2022 (before the fighting), 2023 vs 2024 (after),
+  and 2021 vs 2024 (overall change). The pairing is done in the UI from per-year results.
 - Removing an importer also removes its demand, so read "unmet demand" together with "volume delivered".
 - Edge removal does not reduce exporter capacity, so with "new suppliers" on it is mostly absorbed; leave it off to see route fragility.
 
@@ -36,7 +55,10 @@ circles or markers, only land, links and labels.
 - **Hover** a country to highlight its busiest links; **click** it (or use search or the ranking table) for animated
   links to every partner (amber = sells to, teal = buys from) and the country profile. A single ring marks the selected
   country so tiny ones (Singapore, Bahrain) can be found. Scroll to zoom, drag to pan, *Reset view* to return.
-- **Labels** are placed most-important-first and skip anything that would overlap; more appear as you zoom.
+- **Labels** are placed most-important-first and skip anything that would overlap. Their size shrinks slightly as you zoom in (12 px to about 9 px), and more
+  (including countries with no trade) appear as there is room; labels outside the view are skipped.
+- **Focus mode:** selecting a country fades every country except it and the countries it imports from or exports to, and only those
+  names are shown (biggest partners first). Click the sea or press Esc to clear the selection.
 - Boundaries: Natural Earth via the `world-atlas` package (50 m), served from `node_modules`, so it works offline.
 - Placement: each country is matched to a boundary by **name** (handles BACI-style names such as "USA", "Rep. of Korea",
   "Türkiye"), falling back to its numeric code (including CEPII codes that differ from ISO, e.g. USA 842, India 699).
@@ -44,4 +66,4 @@ circles or markers, only land, links and labels.
 - Entries with no location (e.g. "Free Zones", "Areas, nes", "Bunkers") are listed under the map with their share of
   flow; they still count in every statistic. If a real country is missing, add its spelling to `PAIRS` in `web/public/geo.js`.
 
-API: `GET /api/status|summary|countries|network?year=|country?year=&code=`, `POST /api/robustness|scenario`.
+API: `GET /api/status|summary|countries|network?year=|country?year=&code=`, `GET /api/groups`, `GET /api/events`, `POST /api/robustness|scenario|sensitivity`.

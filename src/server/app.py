@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import sim
+from events import EVENTS
 
 log = logging.getLogger("uvicorn.error")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -18,6 +19,8 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 WEIGHT = "v" if os.environ.get("WEIGHT", "q").lower() in ("v", "value", "value_kusd") else "q"
 WCOL = {"q": "quantity_tons", "v": "value_kUSD"}[WEIGHT]
 PRODUCT = os.environ.get("PRODUCT") or None      # optional: keep only rows whose `product` equals this
+YEAR_MIN = int(os.environ.get("YEAR_MIN", 2021))   # only years in YEAR_MIN..YEAR_MAX are loaded (other files/rows are ignored)
+YEAR_MAX = int(os.environ.get("YEAR_MAX", 2024))
 
 NETS: dict[int, dict] = {}                       # year -> {codes, names, W}
 NAMES: dict[int, str] = {}
@@ -46,7 +49,7 @@ def read_all():
     files = sorted(DATA.glob("*.csv"))
     if not files:
         raise FileNotFoundError(f"no CSV files found in {DATA}")
-    sig = hashlib.md5(json.dumps([[f.name, f.stat().st_size, int(f.stat().st_mtime)] for f in files] + [WCOL, PRODUCT, "v4"]).encode()).hexdigest()[:12]
+    sig = hashlib.md5(json.dumps([[f.name, f.stat().st_size, int(f.stat().st_mtime)] for f in files] + [WCOL, PRODUCT, YEAR_MIN, YEAR_MAX, "v5"]).encode()).hexdigest()[:12]
     cache = DATA / "cache" / f"nets_{sig}.pkl"
     if cache.exists():
         return pickle.loads(cache.read_bytes())
@@ -62,12 +65,14 @@ def read_all():
         for ch in pd.read_csv(f, usecols=use, chunksize=1_000_000, na_values=["NA", ""],
                               dtype={"exporter_code": str, "importer_code": str}):
             STATE["status"] = f"reading {f.name}"
+            ch = ch.assign(year=pd.to_numeric(ch["year"], errors="coerce"))
+            ch = ch[(ch["year"] >= YEAR_MIN) & (ch["year"] <= YEAR_MAX)]      # years outside the range never enter any result
             if PRODUCT and "product" in ch:
                 ch = ch[ch["product"].astype(str) == PRODUCT]
             if "product" in ch:
                 products.update(ch["product"].dropna().astype(str).unique())
             ch = ch.assign(i=_clean_code(ch["exporter_code"]), j=_clean_code(ch["importer_code"]),
-                           year=pd.to_numeric(ch["year"], errors="coerce"), w=pd.to_numeric(ch[WCOL], errors="coerce"))
+                           w=pd.to_numeric(ch[WCOL], errors="coerce"))
             for side, code in (("exporter", "i"), ("importer", "j")):
                 if side in ch:
                     names.update(ch[[code, side]].dropna().drop_duplicates(code).itertuples(index=False, name=None))
@@ -76,7 +81,7 @@ def read_all():
             parts.append(ch.groupby([ch["year"].astype(int), "i", "j"], as_index=False)["w"].sum())
     df = pd.concat(parts).groupby(["year", "i", "j"], as_index=False)["w"].sum()
     if df.empty:
-        raise ValueError("no usable rows (check the product filter and that quantities are positive)")
+        raise ValueError(f"no usable rows for years {YEAR_MIN}-{YEAR_MAX} (check the year range, the product filter and that quantities are positive)")
 
     # numeric country codes are used as-is; otherwise (e.g. ISO3) assign ids and keep the labels as names
     raw = sorted(set(df["i"]) | set(df["j"]))
@@ -172,6 +177,92 @@ def countries():
     return sorted(({"code": c, "name": nm} for c, nm in d.items()), key=lambda x: x["name"])
 
 
+# Country groups for "remove them together" tests; each member lists accepted spellings (matched on country name).
+GROUPS = [
+    ("gulf", "Persian Gulf producers", [["Saudi Arabia"], ["United Arab Emirates"], ["Kuwait"], ["Iraq"], ["Qatar"],
+                                         ["Oman"], ["Bahrain"], ["Iran", "Iran (Islamic Republic of)"]]),
+    ("russia_ukraine", "Russia & Ukraine", [["Russian Federation", "Russia"], ["Ukraine"]]),
+    ("north_america", "North America", [["USA", "United States of America", "United States"], ["Canada"], ["Mexico"]]),
+    ("west_africa", "West Africa", [["Nigeria"], ["Angola"], ["Ghana"], ["Equatorial Guinea"], ["Gabon"], ["Congo"], ["Cameroon"]]),
+    ("fsu", "Former Soviet exporters", [["Russian Federation", "Russia"], ["Kazakhstan"], ["Azerbaijan"], ["Turkmenistan"], ["Ukraine"]]),
+]
+
+
+def name_index() -> dict[str, tuple[int, str]]:
+    """Casefolded country name -> (code, name), across all loaded years."""
+    by_name: dict[str, tuple[int, str]] = {}
+    for n in NETS.values():
+        for c, nm in zip(n["codes"], n["names"]):
+            by_name.setdefault(nm.strip().casefold(), (int(c), nm))
+    return by_name
+
+
+def resolve(by_name, alts):
+    return next((by_name[x.casefold()] for x in alts if x.casefold() in by_name), None)
+
+
+@app.get("/api/groups")
+def groups():
+    if (r := ready_or_503()): return r
+    by_name = name_index()
+    out = []
+    for gid, label, members in GROUPS:
+        found = [f for alts in members if (f := resolve(by_name, alts))]
+        if len(found) >= 2:
+            out.append({"id": gid, "label": label, "members": [{"code": c, "name": nm} for c, nm in found]})
+    return out
+
+
+def resolved_events() -> dict[str, dict]:
+    """Events from events.py with country names resolved to codes: {id: event}."""
+    if "events_resolved" not in CACHE:
+        by_name, out = name_index(), {}
+        for ev in EVENTS:
+            cuts = []
+            for c in ev.get("cuts", []):
+                if not (e := resolve(by_name, c["from"])): continue
+                imps = None if c.get("to") is None else [f for alts in c["to"] if (f := resolve(by_name, alts))]
+                if imps == []: continue
+                cuts.append({"exporter": e, "importers": imps, "reduction": float(c["reduction"])})
+            off = [f for alts in ev.get("offline", []) if (f := resolve(by_name, alts))]
+            out[ev["id"]] = {**ev, "cuts": cuts, "offline": off}
+        CACHE["events_resolved"] = out
+    return CACHE["events_resolved"]
+
+
+@app.get("/api/events")
+def events():
+    if (r := ready_or_503()): return r
+    if "events" not in CACHE:
+        ys, res = years(), []
+        for ev in resolved_events().values():
+            yr = int(ev["date"][:4])
+            sims = bool(ev["cuts"] or ev["offline"])
+            observed = {}
+            if sims:
+                for y in ys:
+                    n = NETS[y]
+                    idx = {int(c): k for k, c in enumerate(n["codes"])}
+                    W, m = n["W"], np.zeros(n["W"].shape, bool)
+                    for c in ev["cuts"]:
+                        if (i := idx.get(c["exporter"][0])) is None: continue
+                        if c["importers"] is None: m[i] = True
+                        else: m[i, [idx[k] for k, _ in c["importers"] if k in idx]] = True
+                    for k, _ in ev["offline"]:
+                        if k in idx: m[:, idx[k]] = True
+                    observed[str(y)] = float(W[m].sum())
+            before = [y for y in ys if y < yr]
+            pt = lambda t: {"code": t[0], "name": t[1]}
+            res.append({**{k: v for k, v in ev.items() if k not in ("cuts", "offline", "redirect")},
+                        "redirect": bool(ev.get("redirect", True)), "simulatable": sims,
+                        "cuts": [{"exporter": pt(c["exporter"]), "importers": None if c["importers"] is None else [pt(x) for x in c["importers"]],
+                                  "reduction": c["reduction"]} for c in ev["cuts"]],
+                        "offline": [pt(x) for x in ev["offline"]],
+                        "test_year": (before[-1] if before else ys[0]) if ys else None, "observed": observed})
+        CACHE["events"] = res
+    return CACHE["events"]
+
+
 @app.get("/api/network")
 def network(year: Optional[int] = None):
     if (r := ready_or_503()): return r
@@ -249,6 +340,28 @@ def robustness(b: RobReq):
     return {"results": res}
 
 
+class SenReq(BaseModel):
+    years: Optional[list[int]] = None
+    mode: Literal["node", "edge"] = "node"
+    surge: float = Field(0.1, ge=0, le=5)
+    newlinks: bool = False
+    top: int = Field(15, ge=1, le=50)
+    focus_k: int = Field(10, ge=1, le=50)
+
+
+@app.post("/api/sensitivity")
+def sensitivity(b: SenReq):
+    """Every exporter (node mode) or each of the heaviest routes (edge mode) removed alone, per year."""
+    if (r := ready_or_503()): return r
+    try:
+        ys = pick_years(b.years)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, 400)
+    jobs = [(y, POOL.submit(sim.sensitivity, NETS[y]["codes"], NETS[y]["names"], NETS[y]["W"], b.mode, b.surge,
+                            b.newlinks, b.top, b.focus_k)) for y in ys]
+    return {"results": {str(y): fut.result() for y, fut in jobs}}
+
+
 class Cut(BaseModel):
     code: int
     reduction: float = Field(1.0, ge=0, le=1)
@@ -257,6 +370,7 @@ class Cut(BaseModel):
 class ScReq(BaseModel):
     years: Optional[list[int]] = None
     countries: list[Cut] = []
+    events: list[str] = []
     surge: float = Field(0.1, ge=0, le=5)
     newlinks: bool = True
 
@@ -268,5 +382,23 @@ def scenario(b: ScReq):
         ys = pick_years(b.years)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, 400)
+    if not b.countries and not b.events:
+        return JSONResponse({"error": "select at least one country or event"}, 400)
+    evs = resolved_events()
+    if (bad := [e for e in b.events if e not in evs]):
+        return JSONResponse({"error": f"unknown event(s): {', '.join(bad)}"}, 400)
     reds = {c.code: c.reduction for c in b.countries}
-    return {"results": {str(y): sim.scenario(NETS[y]["codes"], NETS[y]["names"], NETS[y]["W"], reds, b.surge, b.newlinks) for y in ys}}
+    routes, offline = {}, set()
+    for eid in b.events:
+        ev, rd = evs[eid], bool(evs[eid].get("redirect", True))
+        offline.update(k for k, _ in ev["offline"])
+        for c in ev["cuts"]:
+            for m in ([None] if c["importers"] is None else [k for k, _ in c["importers"]]):
+                key = (c["exporter"][0], m)
+                r0, rd0 = routes.get(key, (0.0, True))
+                routes[key] = (max(r0, c["reduction"]), rd0 and rd)
+    out = {}
+    for y in ys:
+        n = NETS[y]
+        out[str(y)] = {**sim.scenario(n["codes"], n["names"], n["W"], reds, b.surge, b.newlinks, routes, offline), "events": list(b.events)}
+    return {"results": out}

@@ -5,12 +5,13 @@ nodes/edges is re-sourced from surviving exporters, who can ship at most (1 + su
 Rerouting uses existing partners only, or any exporter when newlinks=True (iterative proportional
 allocation with exporter capacity limits).
 """
+import warnings
 import numpy as np
 import igraph as ig
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
-NODE_STRATS = ("random", "out_strength", "in_strength", "betweenness", "pagerank_out")
+NODE_STRATS = ("random", "out_strength", "in_strength", "betweenness", "pagerank_out", "eigenvector")
 EDGE_STRATS = ("random", "heaviest", "lightest")
 
 
@@ -102,7 +103,7 @@ def year_summary(codes, names, W, ru=None, ua=None):
 
 
 # ---------------------------------------------------------------- simulation
-def reroute(W, Wd, D, cap, alive, surge, newlinks, iters=30):
+def reroute(W, Wd, D, cap, alive, surge, newlinks, iters=30, block=None):
     n, totD = len(D), D.sum()
     for _ in range(iters):
         short = np.maximum(D - W.sum(0), 0) * alive
@@ -114,6 +115,8 @@ def reroute(W, Wd, D, cap, alive, surge, newlinks, iters=30):
             np.fill_diagonal(P, 0)
         else:
             P = Wd * spare[:, None]
+        if block is not None:
+            P[block] = 0
         cs = P.sum(0)
         need = np.divide(short, cs, out=np.zeros(n), where=cs > 0)
         R = P * need[None, :]
@@ -126,7 +129,8 @@ def reroute(W, Wd, D, cap, alive, surge, newlinks, iters=30):
     return W
 
 
-def evaluate(W, W0, D, alive):
+def evaluate(W, W0, D, alive, mask=None):
+    """(unmet %, affected %, retained %, lwcc %, local unmet %); local = demand-weighted unmet among `mask` importers."""
     n = len(D)
     Da = D * alive
     deliv = np.minimum(W.sum(0), Da)
@@ -134,36 +138,78 @@ def evaluate(W, W0, D, alive):
     pos = Da > 0
     _, lab = connected_components(csr_matrix(W > 1e-9 * W0.sum()), directed=True, connection="weak")
     totD = Da.sum()
+    local = 0.0
+    if mask is not None and Da[mask].sum() > 0:
+        local = nz(100 * short[mask].sum() / Da[mask].sum())
     return (nz(100 * short.sum() / totD) if totD > 0 else 0.0,
             nz(100 * np.count_nonzero((short > 0.1 * Da) & pos) / max(pos.sum(), 1)),
             nz(100 * deliv.sum() / D.sum()),
-            100 * np.bincount(lab).max() / n)
+            100 * np.bincount(lab).max() / n,
+            local)
 
 
-def sim_nodes(W0, removed, surge, newlinks):
+def node_case(W0, D, X, removed, surge, newlinks):
+    """Remove nodes (their demand disappears too) and reroute. Returns (W, alive, customers); customers = surviving
+    importers that bought directly from a removed node."""
     n = W0.shape[0]
-    D, X = W0.sum(0), W0.sum(1)
     alive = np.ones(n, bool)
     alive[removed] = False
     Wd = W0.copy()
     Wd[removed, :] = 0
     Wd[:, removed] = 0
     W = reroute(Wd.copy(), Wd, D, X * alive, alive, surge, newlinks)
-    return evaluate(W, W0, D, alive)
+    return W, alive, alive & (W0[removed].sum(0) > 0)
+
+
+def edge_case(W0, D, X, E, surge, newlinks):
+    """Remove routes E (rows of [exporter, importer]) and reroute. Returns (W, alive, receivers of the removed routes)."""
+    n = W0.shape[0]
+    alive = np.ones(n, bool)
+    Wd = W0.copy()
+    Wd[E[:, 0], E[:, 1]] = 0
+    W = reroute(Wd.copy(), Wd, D, X, alive, surge, newlinks)
+    recv = np.zeros(n, bool)
+    recv[E[:, 1]] = True
+    return W, alive, recv
+
+
+def sim_nodes(W0, removed, surge, newlinks):
+    D, X = W0.sum(0), W0.sum(1)
+    W, alive, cust = node_case(W0, D, X, removed, surge, newlinks)
+    return evaluate(W, W0, D, alive, cust)
 
 
 def sim_edges(W0, E, surge, newlinks):
     D, X = W0.sum(0), W0.sum(1)
-    Wd = W0.copy()
-    Wd[E[:, 0], E[:, 1]] = 0
-    W = reroute(Wd.copy(), Wd, D, X, np.ones(len(D), bool), surge, newlinks)
-    return evaluate(W, W0, D, np.ones(len(D), bool))
+    W, alive, recv = edge_case(W0, D, X, E, surge, newlinks)
+    return evaluate(W, W0, D, alive, recv)
+
+
+def eigenvector_out(W):
+    """Supplier-side weighted eigenvector centrality (reversed graph: an exporter is central when its customers are).
+    Falls back to supplier PageRank when ARPACK does not converge or the scores degenerate."""
+    pr = pagerank(W, reverse=True)
+    g, w = to_graph(W.T)
+    if g.ecount() == 0:
+        return pr
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            ev = np.nan_to_num(np.array(g.eigenvector_centrality(directed=True, scale=True, weights=w.tolist()), float),
+                               nan=0.0, posinf=0.0, neginf=0.0)
+    except Exception:
+        return pr
+    ev = np.maximum(ev, 0)
+    if ev.max() <= 1e-12:
+        return pr
+    return ev + 1e-9 * pr / max(pr.max(), 1e-300)     # PageRank only breaks exact ties (e.g. zero-score nodes)
 
 
 def node_score(W, s):
     if s == "out_strength": return W.sum(1)
     if s == "in_strength": return W.sum(0)
     if s == "pagerank_out": return pagerank(W, reverse=True)
+    if s == "eigenvector": return eigenvector_out(W)
     if s == "betweenness": return betweenness(W)
     raise ValueError(f"unknown node strategy {s}")
 
@@ -202,7 +248,7 @@ def curve(W0, mode, strat, steps, max_frac, runs, adaptive, surge, newlinks, see
     max_k = int(np.clip(int(max_frac * total), 1, total))
     ks = np.unique(np.round(np.linspace(0, max_k, steps + 1)).astype(int))
     nrun = runs if strat == "random" else 1
-    acc = np.zeros((len(ks), 4))
+    acc = np.zeros((len(ks), 5))
     for r in range(nrun):
         rng = np.random.default_rng(seed * 1000 + r)
         order = node_order(W0, strat, max_k, adaptive, rng) if mode == "node" else edge_order(W0, E, strat, rng)
@@ -210,29 +256,126 @@ def curve(W0, mode, strat, steps, max_frac, runs, adaptive, surge, newlinks, see
             acc[a] += sim_nodes(W0, order[:k], surge, newlinks) if mode == "node" else sim_edges(W0, E[order[:k]], surge, newlinks)
     acc /= nrun
     return {"x": (100 * ks / total).tolist(), "unmet": acc[:, 0].tolist(), "affected": acc[:, 1].tolist(),
-            "retained": acc[:, 2].tolist(), "lwcc": acc[:, 3].tolist()}
+            "retained": acc[:, 2].tolist(), "lwcc": acc[:, 3].tolist(), "local": acc[:, 4].tolist()}
 
 
-def scenario(codes, names, W0, reductions, surge, newlinks):
-    """Cut the exports of the given countries (reductions: code -> fraction 0..1) and reroute."""
+def _pct(a, b):
+    return nz(100 * a / b) if b > 0 else 0.0
+
+
+def sensitivity(codes, names, W0, mode, surge, newlinks, top, focus_k):
+    """Remove every exporter (node mode) or each of the `top` heaviest routes (edge mode) ALONE and measure the damage
+    locally (direct customers / receivers) and globally. Runs in a worker process."""
     n = W0.shape[0]
+    D, X, tot = W0.sum(0), W0.sum(1), W0.sum()
+    if mode == "edge":
+        E = np.argwhere(W0 > 0)
+        E = E[np.argsort(-W0[E[:, 0], E[:, 1]], kind="stable")[:top]]
+        routes = []
+        for i, j in E:
+            W, alive, recv = edge_case(W0, D, X, np.array([[i, j]]), surge, newlinks)
+            m = evaluate(W, W0, D, alive)
+            w = float(W0[i, j])
+            routes.append({"exporter_code": int(codes[i]), "exporter": names[i], "importer_code": int(codes[j]),
+                           "importer": names[j], "w": w, "unmet": m[0], "retained": m[2],
+                           "importer_direct_pct": _pct(w, D[j]),
+                           "importer_residual_pct": _pct(max(D[j] - W[:, j].sum(), 0), D[j]),
+                           "exporter_loss_pct": _pct(w, X[i])})
+        routes.sort(key=lambda r: (-r["unmet"], -r["importer_residual_pct"]))
+        return {"mode": "edge", "routes": routes}
+
+    exp = np.flatnonzero(X > 0)
+    if len(exp) == 0:
+        return {"mode": "node", "exporters": [], "importers": []}
+    R = np.zeros((len(exp), n))                       # residual % of each importer after removing exporter exp[r] alone
+    rows = []
+    for r, e in enumerate(exp):
+        W, alive, cust = node_case(W0, D, X, np.array([e]), surge, newlinks)
+        m = evaluate(W, W0, D, alive, cust)
+        Da = D * alive
+        short = np.maximum(Da - W.sum(0), 0)
+        R[r] = np.divide(100 * short, D, out=np.zeros(n), where=D > 0)
+        oth = alive & ~cust & (D > 0)
+        cj = np.flatnonzero(cust)
+        hit = cj[np.argsort(-R[r, cj], kind="stable")[:5]]
+        rows.append({"code": int(codes[e]), "name": names[e], "share": _pct(X[e], tot), "unmet": m[0], "affected": m[1],
+                     "retained": m[2], "lwcc": m[3], "customers": int(len(cj)), "local_unmet": m[4],
+                     "local_short": int(np.count_nonzero(short[cj] > 0.1 * D[cj])),
+                     "others_unmet": _pct(short[oth].sum(), D[oth].sum()),
+                     "top_hit": [{"code": int(codes[j]), "name": names[j], "direct_pct": _pct(W0[e, j], D[j]),
+                                  "residual_pct": nz(R[r, j])} for j in hit]})
+    rows.sort(key=lambda x: -x["unmet"])
+
+    focus = np.argsort(-X[exp], kind="stable")[:focus_k]       # rows of R for the largest exporters
+    self_rm = exp[:, None] == np.arange(n)[None, :]            # [r, j]: importer j is itself the removed country
+    cnt = (~self_rm[focus]).sum(0)
+    mean = np.divide((R[focus] * ~self_rm[focus]).sum(0), cnt, out=np.zeros(n), where=cnt > 0)
+    Rw = np.where(self_rm, 0.0, R)
+    worst_r = Rw.argmax(0)
+    importers = [{"code": int(codes[j]), "name": names[j], "demand": float(D[j]), "mean_unmet": nz(mean[j]),
+                  "worst_unmet": nz(Rw[worst_r[j], j]), "worst_exporter": names[exp[worst_r[j]]],
+                  "worst_code": int(codes[exp[worst_r[j]]])}
+                 for j in np.argsort(-mean, kind="stable") if D[j] > 0][:top]
+    return {"mode": "node", "exporters": rows[:top], "importers": importers}
+
+
+def scenario(codes, names, W0, reductions, surge, newlinks, routes=None, offline=None):
+    """Cut the exports of the given countries (reductions: code -> fraction 0..1) and reroute.
+    routes: (exporter_code, importer_code | None) -> (reduction, redirect); banned routes cannot regrow while rerouting,
+    None = the exporter's whole row (same as a country cut). offline: importer codes whose demand disappears."""
+    n = W0.shape[0]
+    idx = {int(c): k for k, c in enumerate(codes)}
     D, X = W0.sum(0), W0.sum(1)
     scale = np.ones(n)
     for c, r in reductions.items():
         i = np.flatnonzero(codes == c)
         if len(i): scale[i[0]] = 1 - r
-    Wd = W0 * scale[:, None]
+    red, redir = np.zeros((n, n)), np.ones(n, bool)
+    for (e, m), (r, rd) in (routes or {}).items():
+        if (i := idx.get(int(e))) is None: continue
+        if m is None:
+            scale[i] = min(scale[i], 1 - r)
+        elif (j := idx.get(int(m))) is not None and i != j:
+            red[i, j] = max(red[i, j], r)
+            if not rd: redir[i] = False
+    block = red > 0
+    cutm = scale < 1
+    Ws = W0 * scale[:, None]
+    lost = Ws * red
+    Wd = Ws - lost
+    cap = X * scale - np.where(redir, 0, lost.sum(1))
     alive = np.ones(n, bool)
-    W = reroute(Wd.copy(), Wd, D, X * scale, alive, surge, newlinks)
+    for c in offline or ():
+        if (j := idx.get(int(c))) is not None: alive[j] = False
+    De = D * alive
+    Wd[:, ~alive] = 0
+    W = reroute(Wd.copy(), Wd, De, cap, alive, surge, newlinks, block=block if block.any() else None)
     pre, post = evaluate(Wd, W0, D, alive), evaluate(W, W0, D, alive)
-    direct, resid = D - Wd.sum(0), np.maximum(D - W.sum(0), 0)
-    dep = (W0 * (scale < 1)[:, None]).sum(0) / np.maximum(D, 1e-300)
+    direct, resid = De - Wd.sum(0), np.maximum(De - W.sum(0), 0)
+    dep = (W0 * (cutm[:, None] | block)).sum(0) / np.maximum(D, 1e-300)
+    cust = (dep > 0) & alive
     countries = [{"code": int(codes[j]), "name": names[j], "demand": float(D[j]), "dependence": float(100 * dep[j]),
                   "direct_loss": float(direct[j]), "direct_pct": nz(100 * direct[j] / D[j]),
-                  "residual_pct": nz(100 * resid[j] / D[j])}
+                  "residual_pct": nz(100 * resid[j] / D[j]), "customer": True}
                  for j in range(n) if direct[j] > 1e-9 * D.sum()]
     gain = W.sum(1) - Wd.sum(1)
     suppliers = [{"code": int(codes[i]), "name": names[i], "extra": float(gain[i]), "extra_pct": nz(100 * gain[i] / X[i])}
                  for i in np.argsort(-gain)[:10] if gain[i] > 0]
+
+    def group(m):
+        return {"unmet_pct": _pct(resid[m].sum(), De[m].sum()), "short": int(np.count_nonzero(resid[m] > 0.1 * De[m]))}
+
+    others = ~cust & (De > 0)
+    pct = np.divide(100 * resid, De, out=np.zeros(n), where=De > 0)
+    spill = [j for j in np.argsort(-pct, kind="stable") if others[j] and pct[j] > 1e-6][:10]
+    direct_lost, resid_lost = np.maximum(direct, 0).sum(), resid.sum()
     return {"direct_unmet": pre[0], "residual_unmet": post[0], "affected_direct": pre[1], "affected_after": post[1],
-            "removed_share": nz(100 * (W0.sum() - Wd.sum()) / W0.sum()), "countries": countries, "suppliers": suppliers}
+            "removed_share": nz(100 * (W0.sum() - Ws.sum() + lost.sum()) / W0.sum()), "countries": countries, "suppliers": suppliers,
+            "cut": [{"code": int(codes[i]), "name": names[i], "partial": not cutm[i],
+                     "export_share": _pct(X[i] if cutm[i] else W0[i, block[i]].sum(), W0.sum())}
+                    for i in np.flatnonzero(cutm | block.any(1))],
+            "retained": post[2], "lwcc": post[3],
+            "recovered_pct": float(np.clip(nz(100 * (1 - resid_lost / direct_lost)), 0, 100)) if direct_lost > 0 else 0.0,
+            "local": {"customers": int(cust.sum()), **group(cust)},
+            "others": {"countries": int(others.sum()), **group(others)},
+            "spillover": [{"code": int(codes[j]), "name": names[j], "demand": float(D[j]), "residual_pct": nz(pct[j])} for j in spill]}

@@ -4,6 +4,8 @@ services:
     environment:
       DATA_DIR: /data
       WEIGHT: q            # q = quantity_tons, v = value_kUSD
+      YEAR_MIN: 2021       # only years in YEAR_MIN..YEAR_MAX are loaded (other files/rows are ignored)
+      YEAR_MAX: 2024
       # PRODUCT: "crude oil"   # optional: keep only rows whose `product` equals this
     volumes:
       - ./data:/data       # put your cleaned CSV(s) here

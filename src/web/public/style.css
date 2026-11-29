@@ -154,7 +154,7 @@ i.line.out{border-color:var(--amber)}i.line.in{border-color:var(--teal)}
 svg#map{width:100%;height:auto;display:block;background:#0a121a;border-radius:10px;border:1px solid var(--line);cursor:grab;touch-action:none}
 svg#map:active{cursor:grabbing}
 #map path,#map circle{vector-effect:non-scaling-stroke}
-#map .land{transition:fill .2s}#map .land.has{cursor:pointer}#map .land.has:hover{stroke:#dbe6ee;stroke-width:1.1}
+#map .land{transition:fill .2s,opacity .25s}#map .land.has{cursor:pointer}#map .land.has:hover{stroke:#dbe6ee;stroke-width:1.1}
 #map .fl-bg{fill:none;stroke:#9fb3c4;stroke-opacity:.2;stroke-linecap:round}
 #map .fl{fill:none;stroke-linecap:round;stroke-dasharray:7 7;animation:flow 1.1s linear infinite;stroke-opacity:.85}
 #map .fl.out{stroke:var(--amber)}#map .fl.in{stroke:var(--teal)}
@@ -164,3 +164,4 @@ svg#map:active{cursor:grabbing}
 #map .fl-hover{fill:none;stroke-linecap:round;stroke-opacity:.95;pointer-events:none}
 #map .fl-hover.out{stroke:var(--amber)}#map .fl-hover.in{stroke:var(--teal)}
 #map .ring{fill:none;stroke:#fff;pointer-events:none}
+#map text.nd{fill:#7d8f9d}

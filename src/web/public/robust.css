@@ -1,0 +1,14 @@
+/* Robustness tab styles */
+.rob-approach ol { margin: 6px 0 10px; padding-left: 20px; color: var(--muted, #8d9dab); line-height: 1.5; }
+.rob-approach li b { color: #e6edf3; }
+.rdelta { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: .9em; background: #263441; color: #8d9dab; }
+.rdelta.good { background: rgba(123, 211, 137, .16); color: #7bd389; }
+.rdelta.bad { background: rgba(239, 107, 91, .16); color: #ef6b5b; }
+#rob-eras-table th.sub { font-weight: 400; font-size: .85em; color: #8d9dab; }
+#rob-eras-verdicts { margin-bottom: 14px; }
+.insight.verdict { border-width: 2px; }
+#rob-sens .hit { display: block; margin-bottom: 2px; }
+#rob-sens-table td, #rob-sens-imp td { vertical-align: top; }
+#rob-sens-imp, #rob-rank-note { margin-top: 14px; }
+#rob-rank-note ul { margin: 6px 0; padding-left: 20px; line-height: 1.55; }
+#rob-cmp-wrap { margin-top: 18px; }

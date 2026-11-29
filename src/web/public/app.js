@@ -57,7 +57,6 @@ async function boot() {
   UNIT = ST.weight === 'v' ? { div: 1e6, label: 'USD bn' } : { div: 1e6, label: 'Mt' };
   [SUM, COUNTRIES] = await Promise.all([api('summary'), api('countries')]);
   $('#country-list').innerHTML = COUNTRIES.map(c => `<option value="${esc(c.name)}">`).join('');
-  $('#sc-country').innerHTML = COUNTRIES.map(c => `<option value="${c.code}" ${c.code === FOCUS.russia ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   const first = YEARS.includes(2022) ? 2022 : YEARS.at(-1);
   netYear = first;
   seg('#net-years', YEARS.map(y => ({ v: y, label: y })), first, y => { netYear = +y; loadNetwork(); });
@@ -154,7 +153,8 @@ async function ensureGeo() {
   const cent = feats.map(f => { let g = f.geometry;
     if (g.type === 'MultiPolygon') { let best = null, ba = -1; g.coordinates.forEach(c => { const p = { type: 'Polygon', coordinates: c }, a = d3.geoArea(p); if (a > ba) { ba = a; best = p; } }); g = best; }
     return d3.geoCentroid(g); });
-  GEO = { feats, place, unplaced, cent }; banner(''); return GEO;
+  const area = feats.map(f => d3.geoArea(f));
+  GEO = { feats, place, unplaced, cent, area }; banner(''); return GEO;
 }
 
 /* Countries are the nodes: land is shaded by the chosen metric and links are arcs between countries; there are no markers. */
@@ -166,30 +166,46 @@ function renderMap() {
   const vmax = d3.max(Object.values(at), n => n[m]) || 1, ramp = d3.interpolateRgb('#1a2833', hue);
   const shade = n => n[m] > 0 ? ramp(.16 + .84 * Math.pow(n[m] / vmax, .4)) : '#17232e';
   const ranked = Object.values(at).sort((a, b) => b[m] - a[m]);
-  $('#legend-map').innerHTML = `<span>${METRICS[m][0]}: low<i class="ramp" style="background:linear-gradient(90deg,#1a2833,${hue})"></i>high</span><span><i class="line out"></i>sells to</span><span><i class="line in"></i>buys from</span><span class="muted">scroll to zoom · drag to pan</span>`;
+  $('#legend-map').innerHTML = `<span>${METRICS[m][0]}: low<i class="ramp" style="background:linear-gradient(90deg,#1a2833,${hue})"></i>high</span><span><i class="line out"></i>sells to</span><span><i class="line in"></i>buys from</span><span class="muted">scroll to zoom · drag to pan · click the sea or press Esc to clear the selection</span>`;
 
   const g = svg.append('g');
-  g.append('path').datum({ type: 'Sphere' }).attr('d', path).attr('fill', '#0c1722').attr('stroke', '#1d2b38');
+  g.append('path').datum({ type: 'Sphere' }).attr('class', 'sea').attr('d', path).attr('fill', '#0c1722').attr('stroke', '#1d2b38');
   g.append('path').datum(d3.geoGraticule10()).attr('d', path).attr('fill', 'none').attr('stroke', '#142230').attr('stroke-width', .5);
   const land = g.append('g').selectAll('path').data(GEO.feats.map((f, i) => ({ f, i })).filter(d => d.f.properties.name !== 'Antarctica')).join('path')
     .attr('d', d => path(d.f)).attr('class', d => 'land' + (byFeat[d.i] ? ' has' : '')).attr('fill', d => byFeat[d.i] ? shade(byFeat[d.i]) : '#0f1923');
   const bgG = g.append('g'), hoverG = g.append('g'), selG = g.append('g'), ringG = g.append('g'), labG = g.append('g');
   const arc = (a, b) => path({ type: 'LineString', coordinates: [at[a].pt, at[b].pt] });
   const ok = e => at[e.s] && at[e.t];
-  const T = labG.selectAll('text').data(Object.values(at)).join('text').text(d => d.name).attr('x', d => proj(d.pt)[0]).attr('text-anchor', 'middle');
-  let k = 1;
-  /* Label placement: most important first, skip any label that would overlap one already placed; more labels as you zoom in. */
-  const labels = f => {
-    const limit = k < 2 ? 14 : k < 4 ? 30 : 70, pool = new Set(ranked.slice(0, limit));
-    [SEL, FOCUS.russia, FOCUS.ukraine].forEach(c => at[c] && pool.add(at[c]));
-    const prio = d => d.code === SEL ? 2 : isFocus(d.code) ? 1 : 0, placed = [], show = new Set();
-    [...pool].sort((a, b) => prio(b) - prio(a) || b[m] - a[m]).forEach(d => {
-      const [x, y] = proj(d.pt), w = (d.name.length * 5.4 + 6) / f, h = 13 / f, box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
-      if (prio(d) || !placed.some(p => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) { show.add(d.code); placed.push(box); }
-    });
-    T.attr('display', d => show.has(d.code) ? null : 'none');
+  /* One label per country on the map (traded ones first, by the chosen metric; then countries with no trade, by area). */
+  const LABS = GEO.feats.map((f, i) => ({ i, name: byFeat[i]?.name || f.properties.name, n: byFeat[i], pt: GEO.cent[i], area: GEO.area[i], skip: f.properties.name === 'Antarctica' }))
+    .filter(d => !d.skip && d.pt && isFinite(d.pt[0])).map(d => ({ ...d, xy: proj(d.pt) }))
+    .sort((a, b) => (!!b.n - !!a.n) || (b.n ? b.n[m] - a.n[m] : b.area - a.area));
+  const T = labG.selectAll('text').data(LABS, d => d.i).join('text').attr('class', d => 'lab' + (d.n ? '' : ' nd')).text(d => d.name)
+    .attr('x', d => d.xy[0]).attr('text-anchor', 'middle');
+  let k = 1, tx = 0, ty = 0, focus = null, sf = null, fw = new Map();   // zoom state; focus = selected country + its trade partners (fw: partner feature -> traded volume)
+  const bgBase = () => focus ? .3 : 1;
+  /* Label size shrinks gently as you zoom in (12 px at k=1, ~11 px at 2x, ~9 px at 12x) so names stay small against the enlarged map. Placement is done in screen terms: skip labels outside the
+     view, most important first, skip anything that would overlap one already placed. Zooming in leaves room for more labels, so more appear.
+     With a country selected, only that country and the countries it imports from / exports to are named (biggest partners first). */
+  const labelPx = () => 18 * Math.pow(k, -.18);
+  const labels = () => {
+    const px = labelPx(), h = (px + 3) / k, x0 = -tx / k, x1 = (W - tx) / k, y0 = -ty / k, y1 = (H - ty) / k;
+    const limit = k < 2 ? 14 : k < 3.5 ? 30 : k < 6 ? 70 : Infinity;
+    const prio = d => focus ? (d.i === sf ? 1 : 0) : (isFocus(d.n?.code) || d.n?.code === SEL ? 1 : 0);
+    const cand = (focus ? LABS.filter(d => focus.has(d.i)) : LABS).slice().sort((a, b) => prio(b) - prio(a) || (focus ? (fw.get(b.i) || 0) - (fw.get(a.i) || 0) : 0));
+    const placed = [], show = new Set();
+    for (const d of cand) {
+      const must = prio(d) > 0, [x, y] = d.xy;
+      if (!must && (x < x0 || x > x1 || y < y0 || y > y1)) continue;
+      if (!must && !focus && show.size >= limit) continue;
+      const w = (d.name.length * .54 * px + 6) / k, box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+      if (must || !placed.some(p => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) { show.add(d.i); placed.push(box); }
+    }
+    T.attr('display', d => show.has(d.i) ? null : 'none');
   };
-  const sizes = () => { const f = Math.pow(k, .6); T.attr('font-size', 11 / f).attr('y', d => proj(d.pt)[1] + 4 / f).style('stroke-width', 3 / f); ringG.selectAll('circle').attr('r', 9 / Math.pow(k, .8)); labels(f); };
+  const sizes = () => { const px = labelPx();
+    T.style('font-size', px / k + 'px').attr('y', d => d.xy[1] + .35 * px / k).style('stroke-width', 3 / k);   // inline style: the CSS `svg text{font:11px}` rule would override a font-size attribute
+    ringG.selectAll('circle').attr('r', 9 / Math.pow(k, .8)); labels(); };
 
   function flows() {
     bgG.selectAll('*').remove(); selG.selectAll('*').remove();
@@ -197,27 +213,35 @@ function renderMap() {
       const bg = NET.edges.filter(ok).slice(0, mapFlows), lw = d3.scaleSqrt().domain([0, bg[0]?.w || 1]).range([.5, 3.5]);
       bgG.selectAll('path').data(bg).join('path').attr('class', 'fl-bg').attr('d', e => arc(e.s, e.t)).attr('stroke-width', e => lw(e.w));
     }
+    fw = new Map();
     if (PROF && PROF.code === SEL && PROF.year === netYear && at[SEL]) {
       const out = PROF.flows_out.filter(f => at[f.code]).slice(0, 60).map(f => ({ s: SEL, t: f.code, w: f.volume, dir: 'out' }));
       const inn = PROF.flows_in.filter(f => at[f.code]).slice(0, 60).map(f => ({ s: f.code, t: SEL, w: f.volume, dir: 'in' }));
       const all = [...out, ...inn], lw = d3.scaleSqrt().domain([0, d3.max(all, e => e.w) || 1]).range([1, 5]);
       selG.selectAll('path').data(all).join('path').attr('class', e => 'fl ' + e.dir).attr('d', e => arc(e.s, e.t)).attr('stroke-width', e => lw(e.w))
         .append('title').text(e => `${at[e.s].name} → ${at[e.t].name}: ${vol(e.w)} ${UNIT.label}`);
+      for (const e of all) { const f = at[e.dir === 'out' ? e.t : e.s].feat; fw.set(f, (fw.get(f) || 0) + e.w); }
     }
+    focus = sf == null ? null : new Set([sf, ...fw.keys()]);
+    land.style('opacity', d => !focus || focus.has(d.i) ? null : .2);      // everything except the selection and its trade partners fades back
+    bgG.attr('opacity', bgBase());
+    sizes();
   }
   function hover(code) {      // busiest links of the country under the pointer (from the top-600 links)
-    hoverG.selectAll('*').remove(); bgG.attr('opacity', code == null ? 1 : .25);
+    hoverG.selectAll('*').remove(); bgG.attr('opacity', code == null ? bgBase() : .25 * bgBase());
     if (code == null) return;
     const es = NET.edges.filter(e => ok(e) && (e.s === code || e.t === code)).slice(0, 40), lw = d3.scaleSqrt().domain([0, es[0]?.w || 1]).range([1, 4.5]);
     hoverG.selectAll('path').data(es).join('path').attr('class', e => 'fl-hover ' + (e.s === code ? 'out' : 'in')).attr('d', e => arc(e.s, e.t)).attr('stroke-width', e => lw(e.w));
   }
   function restyle() {
+    sf = at[SEL]?.feat ?? null;
+    if (sf != null) land.filter(d => d.i === sf).raise();
     const sel = n => n && n.code === SEL;
     land.attr('stroke', d => sel(byFeat[d.i]) ? '#fff' : isFocus(byFeat[d.i]?.code) ? '#b9c8d4' : '#2a3c4b').attr('stroke-width', d => sel(byFeat[d.i]) ? 1.6 : isFocus(byFeat[d.i]?.code) ? .8 : .5)
       .attr('stroke-dasharray', d => isFocus(byFeat[d.i]?.code) && !sel(byFeat[d.i]) ? '3 3' : null);
     ringG.selectAll('*').remove();                      // a single ring marks the selected country so small ones can be found
     if (at[SEL]) ringG.append('circle').attr('class', 'ring').attr('cx', proj(at[SEL].pt)[0]).attr('cy', proj(at[SEL].pt)[1]);
-    sizes(); flows();
+    flows();
   }
   M = { restyle, flows };
 
@@ -229,8 +253,9 @@ function renderMap() {
       n && hover(n.code); })
     .on('mousemove', move).on('mouseleave', () => { tip.hidden = true; hover(null); });
   land.filter(d => byFeat[d.i]).on('click', (e, d) => selectCountry(byFeat[d.i].code));
-  const zoom = d3.zoom().scaleExtent([1, 12]).extent([[0, 0], [W, H]]).translateExtent([[0, 0], [W, H]]).on('zoom', e => { k = e.transform.k; g.attr('transform', e.transform); sizes(); });
+  const zoom = d3.zoom().scaleExtent([1, 12]).extent([[0, 0], [W, H]]).translateExtent([[0, 0], [W, H]]).on('zoom', e => { ({ k, x: tx, y: ty } = e.transform); g.attr('transform', e.transform); sizes(); });
   svg.call(zoom).on('dblclick.zoom', null);
+  svg.on('click', e => { if (e.target.classList.contains('sea')) clearSelection(); });
   $('#map-reset').onclick = () => svg.call(zoom.transform, d3.zoomIdentity);
 
   const missing = NET.nodes.filter(n => GEO.place[n.code] == null), sum = (a, f) => a.reduce((t, n) => t + n[f], 0);
@@ -243,10 +268,15 @@ function renderMap() {
 async function selectCountry(code) {
   SEL = code; PROF = null;
   M?.restyle(); renderRank();
-  try { PROF = await api(`country?year=${netYear}&code=${code}`); renderProfile(PROF); }
-  catch (e) { const nm = COUNTRIES.find(c => c.code === code)?.name || 'This country'; $('#profile').innerHTML = `<div class="empty"><div class="big">${esc(nm)}</div><p>Not part of the ${netYear} trade network (no recorded crude oil flows that year).</p></div>`; }
+  try { const p = await api(`country?year=${netYear}&code=${code}`); if (SEL !== code) return; PROF = p; renderProfile(p); }
+  catch (e) { if (SEL !== code) return; const nm = COUNTRIES.find(c => c.code === code)?.name || 'This country'; $('#profile').innerHTML = `<div class="empty"><div class="big">${esc(nm)}</div><p>Not part of the ${netYear} trade network (no recorded crude oil flows that year).</p></div>`; }
   M?.restyle();
 }
+function clearSelection() {
+  if (SEL == null) return;
+  SEL = null; PROF = null; M?.restyle(); renderRank(); renderProfile(null);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName)) clearSelection(); });
 function renderProfile(p) {
   const el = $('#profile');
   if (!p) {
@@ -288,133 +318,9 @@ function overview() {
     options: { scales: { y: { title: { display: true, text: '% of global flow' } } } } });
 }
 
-/* ============ 3. ROBUSTNESS ============ */
-const NODE_S = [{ group: 'Random' }, { v: 'random', label: 'Random failures', hint: 'bad luck' },
-  { group: 'Targeted attack' }, { v: 'out_strength', label: 'Biggest exporters first' }, { v: 'in_strength', label: 'Biggest importers first', hint: 'also removes their demand' },
-  { v: 'betweenness', label: 'Key intermediaries first' }, { v: 'pagerank_out', label: 'Most influential suppliers first' }];
-const EDGE_S = [{ group: 'Random' }, { v: 'random', label: 'Random routes', hint: 'bad luck' },
-  { group: 'Targeted' }, { v: 'heaviest', label: 'Busiest routes first' }, { v: 'lightest', label: 'Smallest routes first' }];
-const lblFor = (mode, v) => (mode === 'node' ? NODE_S : EDGE_S).find(x => x.v === v)?.label || v;
-const RMET = { unmet: ['Unmet demand', 'Share of all remaining countries’ oil demand that can no longer be supplied. Lower is better.'],
-  affected: ['Countries short', 'Share of countries missing more than 10% of the oil they need.'],
-  retained: ['Volume delivered', 'Total oil still delivered compared with the original network. Higher is better.'],
-  lwcc: ['Connected core', 'Share of countries still linked into one connected trading block.'] };
-const RB = { mode: 'node', strats: new Set(['random', 'out_strength']), years: new Set() };
-let ROB, robMetric = 'unmet';
-const modeList = () => RB.mode === 'node' ? NODE_S : EDGE_S;
-
-function initRobust() {
-  YEARS.forEach(y => RB.years.add(String(y)));
-  renderRobControls();
-  $('#rob-mode').onclick = e => { const b = e.target.closest('button'); if (!b) return; setMode(b.dataset.v); };
-  $$('.preset').forEach(b => b.onclick = () => preset(b.dataset.preset));
-  $('#rob-form').onsubmit = e => { e.preventDefault(); runRobust(); };
-}
-function setMode(m, strats) {
-  RB.mode = m; $$('#rob-mode button').forEach(b => b.classList.toggle('on', b.dataset.v === m));
-  RB.strats = new Set(strats || (m === 'node' ? ['random', 'out_strength'] : ['random', 'heaviest']));
-  $('#rob-max').value = m === 'node' ? 20 : 50; $('#adapt-wrap').style.display = m === 'node' ? '' : 'none'; renderRobControls();
-}
-function renderRobControls() {
-  chips('#rob-strats', modeList(), RB.strats);
-  chips('#rob-years', YEARS.map(y => ({ v: y, label: y, sw: yc(y) })), RB.years);
-}
-function preset(p) {
-  if (p === 'attack') setMode('node', ['random', 'out_strength']);
-  if (p === 'full') setMode('node', ['random', 'out_strength', 'betweenness', 'pagerank_out']);
-  if (p === 'routes') setMode('edge', ['random', 'heaviest']);
-  YEARS.forEach(y => RB.years.add(String(y))); renderRobControls(); runRobust();
-}
-function runRobust() {
-  return withBusy($('#rob-go'), async () => {
-    const years = [...RB.years].map(Number).sort(), strategies = [...RB.strats];
-    if (!years.length || !strategies.length) throw new Error('Pick at least one removal order and one year.');
-    ROB = await api('robustness', { mode: RB.mode, years, strategies, steps: +$('#rob-steps').value, max_frac: $('#rob-max').value / 100, runs: +$('#rob-runs').value,
-      adaptive: RB.mode === 'node' && $('#rob-adaptive').checked, surge: $('#rob-surge').value / 100, newlinks: $('#rob-new').checked });
-    ROB.mode = RB.mode; $('#rob-out').hidden = false; renderRob();
-    $('#rob-out').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-}
-const trapz = (x, y) => y.reduce((a, v, i) => i ? a + (x[i] - x[i - 1]) * (v + y[i - 1]) / 2 : 0, 0);
-const score = c => trapz(c.x, c.unmet.map(u => 100 - u)) / (c.x.at(-1) * 100);
-const tipping = c => { const i = c.unmet.findIndex(u => u >= 10); return i < 0 ? null : c.x[i]; };
-
-function renderRob() {
-  const R = ROB.results, ys = Object.keys(R).sort(), strats = Object.keys(R[ys[0]]), unit = ROB.mode === 'node' ? 'countries' : 'trade routes', LBL = Object.fromEntries(strats.map(x => [x, lblFor(ROB.mode, x)]));
-  seg('#rob-metric', Object.entries(RMET).map(([k, v]) => ({ v: k, label: v[0] })), robMetric, v => { robMetric = v; renderRobChart(); });
-  renderRobChart();
-  // insights
-  const first = ys[0], last = ys.at(-1);
-  $('#rob-insights').innerHTML = strats.map(s => {
-    const a = score(R[first][s]), b = score(R[last][s]), ta = tipping(R[first][s]), tb = tipping(R[last][s]);
-    const tp = y => { const t = tipping(R[y][s]); return t == null ? `never within ${fmt(R[y][s].x.at(-1), 0)}%` : `${fmt(t, 1)}%`; };
-    let cls = 'flat', head = `Score ${fmt(b, 2)} in ${last}`, body = `10% of demand goes unmet after removing ${tp(last)} of ${unit}.`;
-    if (ys.length > 1) {
-      const d = b - a; cls = d < -.02 ? 'bad' : d > .02 ? 'good' : 'flat';
-      head = d < -.02 ? `More fragile in ${last} than in ${first}` : d > .02 ? `More robust in ${last} than in ${first}` : `About as robust in ${last} as in ${first}`;
-      body = `Score ${fmt(a, 2)} → ${fmt(b, 2)}. A 10% shortfall arrives after removing ${tp(first)} of ${unit} in ${first}, versus ${tp(last)} in ${last}.`;
-    }
-    return `<div class="insight ${cls}"><b>${LBL[s]}: ${head}</b><p>${body}</p></div>`;
-  }).join('');
-  // scorecard
-  $('#rob-table').innerHTML = `<table><tr><th>Removal order</th>${ys.map(y => `<th>${y}</th>`).join('')}</tr>` + strats.map(s =>
-    `<tr><td>${LBL[s]}</td>${ys.map(y => { const c = R[y][s], sc = score(c), t = tipping(c);
-      return `<td><div class="score"><b>${fmt(sc, 2)}</b><span class="t"><i style="width:${sc * 100}%;background:${sc > .8 ? '#7bd389' : sc > .5 ? '#f2a33a' : '#ef6b5b'}"></i></span></div><small class="muted">${t == null ? 'no 10% shortfall' : '10% short at ' + fmt(t, 1) + '%'}</small></td>`; }).join('')}</tr>`).join('') + '</table>';
-}
-function renderRobChart() {
-  const R = ROB.results, ys = Object.keys(R).sort(), strats = Object.keys(R[ys[0]]), LBL = Object.fromEntries(strats.map(x => [x, lblFor(ROB.mode, x)]));
-  $('#rob-metric-desc').textContent = RMET[robMetric][1];
-  $('#rob-legend').innerHTML = ys.map(y => `<span><i class="dot" style="background:${yc(y)}"></i>${y}</span>`).join('') +
-    strats.map((s, i) => `<span><svg width="34" height="8"><line x1="0" x2="34" y1="4" y2="4" stroke="#8d9dab" stroke-width="2.5" stroke-dasharray="${DASH[i % 5].join(' ')}"/></svg> ${LBL[s]}</span>`).join('');
-  const ds = []; for (const y of ys) strats.forEach((s, i) => ds.push({ label: `${y} · ${LBL[s]}`, borderColor: yc(y), borderDash: DASH[i % 5], borderWidth: 2.2, pointRadius: 0, tension: .15,
-    data: R[y][s].x.map((x, k) => ({ x, y: R[y][s][robMetric][k] })) }));
-  draw('rob-chart', { type: 'line', data: { datasets: ds }, options: { interaction: { mode: 'nearest', intersect: false }, plugins: { legend: { display: false } },
-    scales: { x: { type: 'linear', title: { display: true, text: `% of ${ROB.mode === 'node' ? 'countries' : 'trade routes'} removed` } }, y: { min: 0, max: 100, title: { display: true, text: RMET[robMetric][0] + ' (%)' } } } } });
-}
-
-/* ============ 4. SHOCK ============ */
-const SCY = new Set();
-let SC, scYear;
-function initScenario() {
-  YEARS.forEach(y => SCY.add(String(y)));
-  chips('#sc-years', YEARS.map(y => ({ v: y, label: y, sw: yc(y) })), SCY);
-  $('#sc-red').oninput = e => $('#sc-red-v').textContent = e.target.value + '%';
-  $$('[data-red]').forEach(b => b.onclick = () => { $('#sc-red').value = b.dataset.red; $('#sc-red-v').textContent = b.dataset.red + '%'; });
-  $('#sc-form').onsubmit = e => { e.preventDefault(); runShock(); };
-  $('#sc-sort').onchange = () => SC && renderShockBars();
-}
-function runShock() {
-  return withBusy($('#sc-form .go'), async () => {
-    const years = [...SCY].map(Number).sort(); if (!years.length) throw new Error('Pick at least one year.');
-    const code = +$('#sc-country').value, red = $('#sc-red').value / 100;
-    SC = { name: $('#sc-country').selectedOptions[0].text, red, res: (await api('scenario', { years, countries: [{ code, reduction: red }], surge: $('#sc-surge').value / 100, newlinks: $('#sc-new').checked })).results };
-    const ys = Object.keys(SC.res).sort(); scYear = ys.at(-1);
-    $('#sc-out').hidden = false;
-    seg('#sc-year', ys.map(y => ({ v: y, label: y })), scYear, y => { scYear = y; renderShockBars(); });
-    renderShock(); $('#sc-out').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-}
-function renderShock() {
-  const R = SC.res, ys = Object.keys(R).sort(), what = SC.red >= .995 ? `loses all its exports` : `loses ${fmt(SC.red * 100, 0)}% of its exports`;
-  $('#sc-cards').innerHTML = ys.map(y => { const d = R[y], bad = d.residual_unmet > 5;
-    return `<div class="stat"><div class="k">${y}</div><div class="v ${bad ? 'bad' : 'good'}">${fmt(d.direct_unmet, 1)}% → ${fmt(d.residual_unmet, 1)}%</div><div class="d">global demand unmet, before → after the market adjusts. ${esc(SC.name)} supplied ${fmt(d.removed_share, 1)}% of all flow.</div></div>`; }).join('');
-  if (ys.length > 1) { const a = R[ys[0]].residual_unmet, b = R[ys.at(-1)].residual_unmet, d = b - a;
-    $('#sc-cards').insertAdjacentHTML('afterbegin', `<div class="insight ${d > .3 ? 'bad' : d < -.3 ? 'good' : 'flat'}" style="grid-column:1/-1"><b>If ${esc(SC.name)} ${what}, the world is ${d > .3 ? `more exposed in ${ys.at(-1)} than in ${ys[0]}` : d < -.3 ? `less exposed in ${ys.at(-1)} than in ${ys[0]}` : `about as exposed in ${ys.at(-1)} as in ${ys[0]}`}</b><p>${fmt(a, 1)}% of demand stays unmet in ${ys[0]} versus ${fmt(b, 1)}% in ${ys.at(-1)}, after other exporters have used their spare capacity.</p></div>`); }
-  draw('sc-chart', { type: 'bar', data: { labels: ys, datasets: [
-    { label: 'Before the market adjusts', backgroundColor: '#ef6b5b', borderRadius: 3, data: ys.map(y => R[y].direct_unmet) },
-    { label: 'After the market adjusts', backgroundColor: '#45c0d0', borderRadius: 3, data: ys.map(y => R[y].residual_unmet) }] },
-    options: { scales: { y: { title: { display: true, text: '% of global demand unmet' }, beginAtZero: true } } } });
-  renderShockBars();
-}
-function renderShockBars() {
-  const d = SC.res[scYear]; if (!d) return;
-  const top = [...d.countries].sort((a, b) => b[$('#sc-sort').value] - a[$('#sc-sort').value]).slice(0, 15);
-  draw('sc-chart2', { type: 'bar', data: { labels: top.map(c => c.name), datasets: [
-    { label: 'Share of demand lost at first', backgroundColor: '#ef6b5b', borderRadius: 3, data: top.map(c => c.direct_pct) },
-    { label: 'Still unmet after the market adjusts', backgroundColor: '#45c0d0', borderRadius: 3, data: top.map(c => c.residual_pct) }] },
-    options: { indexAxis: 'y', scales: { x: { max: 100, title: { display: true, text: '% of the importer’s demand' } } } } });
-  $('#sc-sup').innerHTML = d.suppliers.length ? `<table><tr><th>Exporter (${scYear})</th><th>Extra volume (${UNIT.label})</th><th>Increase over usual exports</th></tr>` +
-    d.suppliers.map(s => `<tr><td>${esc(s.name)}</td><td>${vol(s.extra)}</td><td>${fmt(s.extra_pct, 1)}%</td></tr>`).join('') + '</table>' : '<p class="hint">No exporter increased its volume under these settings.</p>';
-}
+/* Eras from the analysis plan: compare 2021 vs 2022 (before the fighting), 2023 vs 2024 (after), then 2021 vs 2024 (overall).
+   Shared by the Robustness and Supply shock tabs; keep only years that are actually loaded. */
+const ERAS = [{ id: 'pre', label: 'Before the fighting', years: [2021, 2022] }, { id: 'post', label: 'After the fighting began', years: [2023, 2024] }];
+const OVERALL = { id: 'all', label: 'Overall', years: [2021, 2024] };
 
 boot();
