@@ -13,7 +13,40 @@ One case where AI (Sonnet specifically) was unhelpful was when I (Vivi) asked it
 
 Another case where AI was wrong/misleading/unhelpful ... <- FILL IN 
 
-# Parts considered our own thinking
+# Parts considered fully our own thinking
+The most substantial part of the project that was our own thinking was how to analyze the four networks: 
+
+```
+main ideas for analysis:
+
+- analyze each year's network
+  - general
+  - robustness
+- after each individual year has been analyzed
+  - compare the states of 2021 and 2022 and analyze how robust the network was in a two year span
+    - this allows us to see the network's strength and resilience BEFORE actual fighting happened
+  - compare the states of 2023 and 2024
+    - this allows us to see the network's strength and resilience AFTER actual fighting happened
+- after each pair of years has been analyzed:
+  - overall how did the network's strength and resilience change over 4 years
+
+how we could use 2021-2022 is 
+
+- general analysis
+  - nodes with highest eigenvector centrality, other relevant centrality measures
+- robustness testing:
+  - if you were to remove certain countries or trade routes (edges) how did that affect the network in those years
+  - when removing a node, analyze how the node's neighbors were affected (local) seeing how sensitive nodes are and the entire network (global)
+
+compare to fighting happened in 2023-2024
+
+- general analysis
+- robustness testing:
+  - if you were to remove certain countries or trade routes (edges) how did that affect the network in those years
+```
+This plan for analysis is what served to be the basis of the entire project. In order to come up with this, we had to take into consideration our (at the time) current goal (analyzing crude oil trade network during the Russian-Ukraine war). 
+
+For the web app, the initial prompt that was used to get something in the browser was my (Vivi) own thinking. I was aiming to get the most out of my tokens on the first prompt so that there was a solid foundation point. 
 Prompt that kicked off the web application development:
 ```
 
@@ -29,3 +62,4 @@ create an interactive web app with these specifications.
 
 
 ```
+
