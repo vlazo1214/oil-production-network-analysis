@@ -2,12 +2,13 @@
 The AI tools we used were:
 - Claude (Sonnet, Opus) for the following:
   - Web app + Simulation development 
-  - ...<- FILL IN
+  - Notebook coding and debugging
+  - Grammar check
 
 # Anecdotal cases specifying AI mishaps
 One case where AI (Sonnet specifically) was unhelpful was when I (Vivi) asked it whether Julia or Python would be a better fit for the backend, it told me advantages and disadvantages of both languages but did not end up making a decisive point whether to choose one over the other. I had to make the executive decision to deviate from my original query of using Julia for the backend and changing it to Python for practicality reasons.
 
-Another case where AI was wrong/misleading/unhelpful ... <- FILL IN 
+Another case when Claude (Opus) was unhelpul was at the beggining of the julia notebook production, we asked it two write a some functions for the robustness testing, and it over engenrieer the coding beyond what we asked for  by writing some functions instead of importeng them, making the results check process virtually impossible wihtout asking it again and fall into a loop of missleading awnsers. In this case we had to ignore the code it gave us and start making more specifics promps.
 
 # Parts considered fully our own thinking
 The most substantial part of the project that was our own thinking was how to analyze the four networks: 
