@@ -57,31 +57,4 @@ I am aiming to answer the question "how did the events of the Russian-Ukraine co
 i have a crude oil data from the years 2021 to 2024 from the CEPII-BACI database. the data is separated by year. four distinct networks could be created with this data.
 
 i mainly would like to focus on testing network robustness with both node and edge removal. another aspect of focus would be general network analysis (centrality metrics, topology). robustness testing and simulations should be implemented while holding all other countries' consumption rates fixed.
-
-# Mintra's Individual AI Use and Contributions
-
-I used ChatGPT to assist with Julia coding, debugging, code organization, understanding network science concepts, exploring analytical methods, and refining the interpretation of results.
-
-# Cases where AI was misleading or unhelpful
-
-**1. Unnecessary analytical complexity**
-
-ChatGPT suggested additional node-removal strategies and evaluation metrics without sufficiently considering their relevance to our research questions. I questioned the necessity of these methods and asked ChatGPT to revisit my teammate's original code. My intention was to preserve the existing work and make modifications only where necessary.
-
-**2. Insufficient metrics for network fragmentation**
-
-ChatGPT suggested focusing on LWCC Fraction and Volume Fraction to simplify the robustness analysis. I questioned how these two metrics could tell us how many disconnected groups emerged after node removal. ChatGPT acknowledged that neither metric could directly answer this question. This led to further discussion about the importance of connected components and isolated nodes.
-
-### Parts considered my own thinking
-
-The most substantial part of my own thinking was evaluating whether the proposed analytical methods were meaningful in the context of our research questions and real-world crude oil trade.
-
-I questioned the necessity of different network metrics, the selection of node-removal strategies, and the practical interpretation of network centrality. I also considered the distinction between trade volume, oil production, and physical oil transportation.
-
-Rather than automatically accepting AI-generated suggestions, I reviewed their relevance and challenged them when their purpose or interpretation was unclear.
-
-create an interactive web app with these specifications.
-
-
 ```
-
