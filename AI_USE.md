@@ -1,7 +1,3 @@
-Which AI tools you used and for what (coding, debugging, writing, brainstorming, as part of your model, etc.)
-At least two specific cases where an AI tool was wrong, misleading, or unhelpful, and how you caught it
-Which parts of the project you consider most fully your own thinking
-
 # AI tool usage list
 The AI tools we used were:
 - Claude (Sonnet, Opus) for the following:
