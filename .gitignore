@@ -1,2 +1,4 @@
 # directories
-data/
+anaconda_projects/
+.DS_Store
+/.ipynb_checkpoints
