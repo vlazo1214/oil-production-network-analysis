@@ -1,11 +1,11 @@
-# General Decisions
+# General Decisions (11/9)
 
 - For dataset, we are initially deciding to use this site:   https://www.international-economics.eu/CEPII/en/welcome.asp
 to filter data from 2020 to 2024
 
 - goal for check in assignment: build network based on final filtered dataset
 
-# Project Decisions — Crude Oil Trade Network (Project check-in)
+# Project Decisions — Crude Oil Trade Network (Project check-in, 11/13)
 
 ### 1. Baseline Year
 - We will use **2021 as the baseline year** to analyze the international crude oil trade network before the Russia–Ukraine war.
@@ -45,11 +45,7 @@ to filter data from 2020 to 2024
 From "How did the events of the Russian-Ukraine conflict affect the global crude oil economy?" to "How did the global crude oil trade network change within the years 2021-2024 (with a focus on the Russian-Ukraine war)?". This was because the data provided us with an insufficient amount of information for us to look for data points that were a setup for / a direct result of the Russian-Ukraine war. The main ideas for analysis below show a thorough plan we are taking to perform analysis.
 
 
-# Main analysis roadmap (final deliverables)
-for every year look at specific interactions between countries , see how sensitive certain countries are 
-
-
-main ideas for analysis:
+# Main analysis roadmap (final deliverables) (11/23)
 
 - analyze each year's network
   - general
@@ -78,7 +74,8 @@ compare to fighting happened in 2023-2024
   - if you were to remove certain countries or trade routes (edges) how did that affect the network in those years
 
 # Web app Decisions
-- went from standard network visualization to plotting countries on a map 
+- went from standard network visualization to plotting countries on a map (11/24)
 - iterated over robustness testing functionality:
-  - initially only performed simulations with node removal, added edge removal later
-  - went from individual year comparison to pairs of years comparisons to drive home the 
+  - went from individual year comparison to pairs of years comparisons to attempt to show a more intuitive pair of years comparison (11/18)
+  - initially only performed simulations with node removal, added edge removal later (11/24)
+  - reverted back to year by year comparison (11/24)
