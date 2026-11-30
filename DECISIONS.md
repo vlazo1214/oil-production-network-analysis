@@ -44,8 +44,6 @@ to filter data from 2020 to 2024
 # Main analysis roadmap (final deliverables)
 for every year look at specific interactions between countries , see how sensitive certain countries are 
 
-- ex: remove gulf countries -> see how sensitive 
-
 
 main ideas for analysis:
 
@@ -74,3 +72,6 @@ compare to fighting happened in 2023-2024
 - general analysis
 - robustness testing:
   - if you were to remove certain countries or trade routes (edges) how did that affect the network in those years
+
+## Reshaped the research question
+From "How did the events of the Russian-Ukraine conflict affect the global crude oil economy?" to "How did the global crude oil trade network change within the years 2021-2024 (with a focus on the Russian-Ukraine war)?". This was because the data provided us with an insufficient amount of information for us to not be confident in 
