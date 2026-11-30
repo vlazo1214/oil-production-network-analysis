@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 
 import sim
 from events import EVENTS
-import reality
 
 log = logging.getLogger("uvicorn.error")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -341,29 +340,6 @@ def robustness(b: RobReq):
     return {"results": res}
 
 
-class RealReq(BaseModel):
-    mode: Literal["node", "edge"] = "node"
-    years: Optional[list[int]] = None
-    steps: int = Field(20, ge=2, le=100)
-    max_frac: float = Field(0.2, gt=0, le=1)
-    surge: float = Field(0.1, ge=0, le=5)
-    newlinks: bool = False
-
-
-@app.post("/api/robustness/reality")
-def robustness_reality(b: RealReq):
-    """For every pair of chosen years (a < b): what the real network did between them, next to the simulated removals."""
-    if (r := ready_or_503()): return r
-    try:
-        ys = pick_years(b.years)
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, 400)
-    jobs = [(a, c, POOL.submit(reality.pair, NETS[a]["codes"], NETS[a]["names"], NETS[a]["W"], NETS[c]["codes"], NETS[c]["W"],
-                               b.mode, b.steps, b.max_frac, b.surge, b.newlinks))
-            for i, a in enumerate(ys) for c in ys[i + 1:]]
-    return {"results": {f"{a}-{c}": {"base": a, "to": c, **fut.result()} for a, c, fut in jobs}}
-
-
 class SenReq(BaseModel):
     years: Optional[list[int]] = None
     mode: Literal["node", "edge"] = "node"
@@ -424,6 +400,5 @@ def scenario(b: ScReq):
     out = {}
     for y in ys:
         n = NETS[y]
-        later = {yy: (NETS[yy]["codes"], NETS[yy]["W"]) for yy in years() if yy > y}   # real networks to compare the prediction with
-        out[str(y)] = {**sim.scenario(n["codes"], n["names"], n["W"], reds, b.surge, b.newlinks, routes, offline, later), "events": list(b.events)}
+        out[str(y)] = {**sim.scenario(n["codes"], n["names"], n["W"], reds, b.surge, b.newlinks, routes, offline), "events": list(b.events)}
     return {"results": out}

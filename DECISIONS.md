@@ -41,6 +41,10 @@ to filter data from 2020 to 2024
 - **Gephi** : Network visualization and supporting network metric analysis. (if needed) 
 
 
+## Reshaped the research question
+From "How did the events of the Russian-Ukraine conflict affect the global crude oil economy?" to "How did the global crude oil trade network change within the years 2021-2024 (with a focus on the Russian-Ukraine war)?". This was because the data provided us with an insufficient amount of information for us to look for data points that were a setup for / a direct result of the Russian-Ukraine war. The main ideas for analysis below show a thorough plan we are taking to perform analysis.
+
+
 # Main analysis roadmap (final deliverables)
 for every year look at specific interactions between countries , see how sensitive certain countries are 
 
@@ -73,5 +77,8 @@ compare to fighting happened in 2023-2024
 - robustness testing:
   - if you were to remove certain countries or trade routes (edges) how did that affect the network in those years
 
-## Reshaped the research question
-From "How did the events of the Russian-Ukraine conflict affect the global crude oil economy?" to "How did the global crude oil trade network change within the years 2021-2024 (with a focus on the Russian-Ukraine war)?". This was because the data provided us with an insufficient amount of information for us to not be confident in 
+# Web app Decisions
+- went from standard network visualization to plotting countries on a map 
+- iterated over robustness testing functionality:
+  - initially only performed simulations with node removal, added edge removal later
+  - went from individual year comparison to pairs of years comparisons to drive home the 

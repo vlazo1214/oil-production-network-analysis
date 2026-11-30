@@ -43,11 +43,9 @@ function runRobust() {
     if (!years.length || !strategies.length) throw new Error('Pick at least one removal order and one year.');
     const adv = { surge: $('#rob-surge').value / 100, newlinks: $('#rob-new').checked };
     SENS = null; $('#rob-sens').hidden = true;
-    realTok++; realClear(); $('#rob-real').hidden = true;
     ROB = await api('robustness', { mode: RB.mode, years, strategies, steps: +$('#rob-steps').value, max_frac: $('#rob-max').value / 100, runs: +$('#rob-runs').value,
       adaptive: RB.mode === 'node' && $('#rob-adaptive').checked, ...adv });
     ROB.mode = RB.mode; $('#rob-out').hidden = false; renderRob();
-    loadReality(years, { mode: RB.mode, years, steps: +$('#rob-steps').value, max_frac: $('#rob-max').value / 100, ...adv });
     SENS = await api('sensitivity', { years, mode: RB.mode, ...adv, top: 15 });
     SENS.mode = RB.mode; renderSens();
     $('#rob-out').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -198,95 +196,4 @@ function renderSensCompare(ys) {
   });
   $('#rob-rank-note').innerHTML = lines.length ? `<h3>Who became more critical?</h3><ul>${lines.join('')}</ul><p class="hint">Rank is by global unmet demand when that country is removed alone (1 = most damaging). Countries outside the top 15 count as rank 16.</p>`
     : '<p class="hint">Run at least two years of a pair (2021 &amp; 2022, 2023 &amp; 2024, or 2021 &amp; 2024) to see who became more critical.</p>';
-}
-
-/* ---- simulation vs. what actually happened ---- */
-let REAL = null, realPair = null, realTok = 0;
-const REAL_CHARTS = ['rob-real-a', 'rob-real-b'];
-const REAL_HEAD = '<h2>Simulation vs. what actually happened</h2>' +
-  '<p class="hint">The data is yearly, so “what actually happened” is the real network of a later year compared with the base year the simulation starts from. A real-time or within-year comparison is not possible with this data. ' +
-  'The real numbers also contain demand changes, prices and other events, so this is a comparison, not proof of cause.</p>';
-const REAL_METRICS = [['unmet', true], ['affected', true], ['retained', false], ['lwcc', false]];
-const realName = (mode, it) => mode === 'node' ? esc(it.name) : `${esc(it.exporter)} → ${esc(it.importer)}`;
-
-function realClear() { REAL_CHARTS.forEach(id => { charts[id]?.destroy(); delete charts[id]; }); }
-function realShow(html) { realClear(); const p = $('#rob-real'); p.hidden = false; p.innerHTML = REAL_HEAD + html; }
-
-async function loadReality(years, body) {
-  const tok = ++realTok; REAL = null;
-  if (years.length < 2) { realShow('<p class="hint">Pick at least two years to compare a simulation with what actually happened.</p>'); return; }
-  realShow('<p class="hint">Comparing with the real networks…</p>');
-  try {
-    const r = await api('robustness/reality', body);
-    if (tok !== realTok) return;
-    REAL = { rob: ROB, mode: body.mode, results: r.results };
-    renderReal();
-  } catch (e) {
-    if (tok === realTok) realShow(`<p class="hint" style="color:#ef6b5b">Could not compare with reality: ${esc(e.message)}</p>`);
-  }
-}
-
-function renderReal() {
-  const keys = Object.keys(REAL.results).sort((a, b) => REAL.results[a].base - REAL.results[b].base || REAL.results[a].to - REAL.results[b].to);
-  if (!keys.length) { realShow('<p class="hint">No year pairs to compare.</p>'); return; }
-  const ys = keys.map(k => REAL.results[k]), first = Math.min(...ys.map(p => p.base)), last = Math.max(...ys.map(p => p.to));
-  if (!REAL.results[realPair]) realPair = REAL.results[`${first}-${last}`] ? `${first}-${last}` : keys[0];
-  realShow('<div class="toolbar tight"><div class="field"><span class="lbl">Compare</span><div class="seg" id="rob-real-pair"></div></div></div><div id="rob-real-body"></div>');
-  seg('#rob-real-pair', keys.map(k => ({ v: k, label: `${REAL.results[k].base}→${REAL.results[k].to}` })), realPair, v => { realPair = v; renderRealPair(); });
-  renderRealPair();
-}
-
-/* Smallest x on a simulated curve where it reaches the real value (linear interpolation). */
-function matchX(c, key, obs, rising) {
-  const y = c[key], i = y.findIndex(v => rising ? v >= obs : v <= obs);
-  if (i < 0) return null;
-  if (i === 0) return 0;
-  const f = y[i] === y[i - 1] ? 0 : (obs - y[i - 1]) / (y[i] - y[i - 1]);
-  return c.x[i - 1] + f * (c.x[i] - c.x[i - 1]);
-}
-
-function renderRealPair() {
-  const p = REAL.results[realPair], mode = REAL.mode, node = mode === 'node', unit = node ? 'countries' : 'trade routes';
-  const sims = REAL.rob.results[p.base] || {}, strats = Object.keys(sims), o = p.observed, h = p.hindsight, sgn = v => (v > 0 ? '+' : '') + fmt(v, 1);
-  realClear();
-  const eq = ([k, rising]) => `<ul>` + strats.map(s => {
-    const x = matchX(sims[s], k, o[k], rising), lbl = esc(lblFor(mode, s));
-    const txt = x == null ? 'Reality is worse than anything tested' : x <= sims[s].x[0] ? 'Reality is milder than the first step' : `Real ${RMET[k][0].toLowerCase()} matches removing ~${fmt(x, 1)}% of ${unit}`;
-    return `<li>${txt} under “${lbl}”</li>`;
-  }).join('') + '</ul>';
-  const rows = REAL_METRICS.map(m => {
-    const k = m[0];
-    return `<div class="rr-cell" data-tag="Simulation"><b>${RMET[k][0]}</b><small class="muted">${RMET[k][1]}</small>${eq(m)}</div>` +
-      `<div class="rr-cell" data-tag="Reality"><b class="rr-val">${pc(o[k])}</b>${k === 'unmet' ? `<small class="muted">${pc(o.unmet_adj)} excluding the market-wide demand change</small>` : ''}</div>`;
-  }).join('');
-  const mv = (list, title) => `<h3>${title}</h3>` + (list.length ? `<table><tr><th>${node ? 'Exporter' : 'Route'}</th><th>${esc(UNIT.label)} before</th><th>${esc(UNIT.label)} after</th><th>Change</th></tr>` +
-    list.map(it => `<tr><td><b>${realName(mode, it)}</b></td><td>${vol(it.base)}</td><td>${vol(it.actual)}</td><td>${it.change > 0 ? '+' : '−'}${vol(Math.abs(it.change))} <small class="muted">${sgn(-it.lost_pct)}%</small></td></tr>`).join('') + '</table>' : '<p class="hint">None.</p>');
-  const order = h.order.length ? `<table><tr><th>#</th><th>${node ? 'Exporter' : 'Route'}</th><th>${esc(UNIT.label)} before</th><th>${esc(UNIT.label)} after</th><th>Lost</th></tr>` +
-    h.order.map((it, i) => `<tr><td>${i + 1}</td><td><b>${realName(mode, it)}</b></td><td>${vol(it.base)}</td><td>${vol(it.actual)}</td><td>${pc(it.lost_pct)}</td></tr>`).join('') + '</table>' : '<p class="hint">Nothing declined.</p>';
-  const lg = (c, dash, txt) => `<span><svg width="34" height="8"><line x1="0" x2="34" y1="4" y2="4" stroke="${c}" stroke-width="2.5" stroke-dasharray="${dash}"/></svg> ${txt}</span>`;
-  $('#rob-real-body').innerHTML =
-    `<p class="hint">Total flow ${p.base} → ${p.to}: <b>${sgn(p.volume_change_pct)}%</b>. Real numbers use ${p.base} demand as the yardstick for ${p.to}.</p>` +
-    `<div class="rr-grid"><div class="rr-head">Simulation</div><div class="rr-head">Reality (${p.to} vs. ${p.base})</div>${rows}` +
-    `<div class="rr-cell" data-tag="Simulation"><h3>Unmet demand: curves vs. reality</h3><div class="legend">` +
-      strats.map((s, i) => lg(yc(p.base), DASH[i % 5].join(' '), esc(lblFor(mode, s)))).join('') + lg('#b99cf0', '', esc(h.label)) + lg('#ef6b5b', '6 4', 'Reality') +
-      `</div><div class="chart"><canvas id="rob-real-a"></canvas></div></div>` +
-    `<div class="rr-cell" data-tag="Reality"><h3>${esc(h.label)}</h3><div class="legend">` +
-      lg('#f2a33a', '', 'Simulated shortfall among their customers') + lg('#f2a33a', '6 4', 'Real shortfall among their customers') +
-      lg('#45c0d0', '', 'Share of all flow the simulation deletes') + lg('#45c0d0', '6 4', 'Share of all flow they really lost') +
-      `</div><div class="chart"><canvas id="rob-real-b"></canvas></div></div>` +
-    `<div class="rr-cell" data-tag="Simulation"><h3>Removed in the hindsight simulation, in this order</h3><p class="hint">The ${node ? 'exporters' : 'routes'} that really lost the most volume, removed one after another. The simulation deletes them entirely; reality only reduced them.</p><div class="scroll">${order}</div></div>` +
-    `<div class="rr-cell" data-tag="Reality"><div class="scroll">${mv(p.movers.losers, 'Biggest real losers')}${mv(p.movers.gainers, 'Biggest real gainers')}</div></div></div>`;
-  const xs = [0, ...Object.values(sims).map(c => c.x.at(-1)), h.sim.x.at(-1)], xmax = Math.max(...xs);
-  const ds = strats.map((s, i) => ({ label: lblFor(mode, s), borderColor: yc(p.base), borderDash: DASH[i % 5], borderWidth: 2.2, pointRadius: 0, tension: .15, data: sims[s].x.map((x, k) => ({ x, y: sims[s].unmet[k] })) }));
-  ds.push({ label: h.label, borderColor: '#b99cf0', borderWidth: 2.6, pointRadius: 0, tension: .15, data: h.sim.x.map((x, k) => ({ x, y: h.sim.unmet[k] })) });
-  ds.push({ label: 'Reality', borderColor: '#ef6b5b', borderDash: [6, 4], borderWidth: 2, pointRadius: 0, data: [{ x: 0, y: o.unmet }, { x: xmax, y: o.unmet }] });
-  const xax = { type: 'linear', title: { display: true, text: `% of ${unit} removed` } };
-  draw('rob-real-a', { type: 'line', data: { datasets: ds }, options: { interaction: { mode: 'nearest', intersect: false }, plugins: { legend: { display: false } },
-    scales: { x: xax, y: { min: 0, max: 100, title: { display: true, text: 'Unmet demand (%)' } } } } });
-  const ob = h.observed, ln = (label, color, dash, x, y) => ({ label, borderColor: color, borderDash: dash, borderWidth: 2.2, pointRadius: 0, tension: .15, data: x.map((v, k) => ({ x: v, y: y[k] })) });
-  draw('rob-real-b', { type: 'line', data: { datasets: [
-    ln('Simulated shortfall among their customers', '#f2a33a', [], h.sim.x, h.sim.local), ln('Real shortfall among their customers', '#f2a33a', [6, 4], ob.x, ob.local),
-    ln('Share of all flow the simulation deletes', '#45c0d0', [], ob.x, ob.removed_share), ln('Share of all flow they really lost', '#45c0d0', [6, 4], ob.x, ob.lost_share)] },
-    options: { interaction: { mode: 'nearest', intersect: false }, plugins: { legend: { display: false } },
-      scales: { x: { ...xax, title: { display: true, text: `% of ${unit} (first in real-loss order)` } }, y: { beginAtZero: true, title: { display: true, text: '%' } } } } });
 }

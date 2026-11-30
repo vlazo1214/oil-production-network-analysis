@@ -11,7 +11,6 @@ import igraph as ig
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
-from align import align
 
 NODE_STRATS = ("random", "out_strength", "in_strength", "betweenness", "pagerank_out", "eigenvector")
 EDGE_STRATS = ("random", "heaviest", "lightest")
@@ -321,68 +320,10 @@ def sensitivity(codes, names, W0, mode, surge, newlinks, top, focus_k):
     return {"mode": "node", "exporters": rows[:top], "importers": importers}
 
 
-def _top(v, ok, k):
-    """Indices of the k largest positive entries of v among those allowed by the mask ok."""
-    o = np.argsort(-np.where(ok, v, 0.0), kind="stable")[:k]
-    return [int(i) for i in o if ok[i] and v[i] > 0]
-
-
-def _backtest(codes, names, W0, Wd, Wb, D, De, X, resid, gain, cust, others, cutters, countries, predicted):
-    """Compare a scenario with the real network of a later year (Wb, aligned to `codes`).
-    Demand stays at the base year's, so real shortfalls are comparable with the simulated ones.
-    cutters: exporters touched by the shock (excluded from the gap-filler lists); predicted: the scenario's own headline numbers."""
-    M, Xb = Wb.sum(0), Wb.sum(1)
-    short = np.maximum(De - M, 0)
-
-    mask = (W0 - Wd) > 0
-    lossm = np.where(mask, W0 - Wd, 0.0)
-    base_row, loss_row, act_row = (W0 * mask).sum(1), lossm.sum(1), (Wb * mask).sum(1)
-    base, loss, act = base_row.sum(), loss_row.sum(), act_row.sum()
-    per = [{"code": int(codes[i]), "name": names[i], "baseline": float(base_row[i]), "modelled_loss": float(loss_row[i]),
-            "actual": float(act_row[i]), "modelled_loss_pct": _pct(loss_row[i], base_row[i]),
-            "actual_loss_pct": _pct(base_row[i] - act_row[i], base_row[i])}
-           for i in np.argsort(-base_row, kind="stable")[:10] if base_row[i] > 0]
-
-    L = max(base - act, 0.0)
-    cust_short = short[cust].sum()
-    actual = {"direct_unmet": _pct(L, De.sum()), "residual_unmet": _pct(short.sum(), De.sum()),
-              "customers_unmet": _pct(cust_short, De[cust].sum()), "others_unmet": _pct(short[others].sum(), De[others].sum()),
-              "retained": _pct(np.minimum(M, De).sum(), D.sum()),
-              "recovered_pct": float(np.clip(nz(100 * (1 - cust_short / L)), 0, 100)) if L > 0 else 0.0}
-
-    imp = []
-    for c in sorted(countries, key=lambda c: -c["direct_loss"])[:20]:
-        j = int(np.flatnonzero(codes == c["code"])[0])
-        imp.append({"code": c["code"], "name": c["name"], "demand": c["demand"], "direct_pct": c["direct_pct"],
-                    "predicted_pct": c["residual_pct"], "actual_pct": _pct(short[j], D[j]),
-                    "actual_change_pct": _pct(M[j] - D[j], D[j]), "customer": bool(cust[j])})
-
-    real = Xb - X
-    pred_top, real_top = _top(gain, ~cutters, 5), _top(real, ~cutters, 5)
-    sup = [{"code": int(codes[i]), "name": names[i], "predicted_extra": float(gain[i]), "predicted_extra_pct": _pct(gain[i], X[i]),
-            "actual_extra": float(real[i]), "actual_extra_pct": _pct(real[i], X[i]),
-            "predicted_rank": pred_top.index(i) + 1 if i in pred_top else None,
-            "actual_rank": real_top.index(i) + 1 if i in real_top else None}
-           for i in sorted(set(pred_top) | set(real_top), key=lambda i: -gain[i])]
-
-    k = np.flatnonzero(cust & (D > 0))
-    pp, aa = 100 * resid[k] / D[k], 100 * short[k] / D[k]
-    corr = nz(np.corrcoef(pp, aa)[0, 1]) if len(k) >= 3 and pp.std() > 0 and aa.std() > 0 else None
-    mae = nz(np.average(np.abs(pp - aa), weights=D[k])) if len(k) else None
-    return {"volume_change_pct": _pct(Wb.sum() - W0.sum(), W0.sum()),
-            "cut": {"baseline": float(base), "modelled_loss": float(loss), "actual": float(act), "modelled_loss_pct": _pct(loss, base),
-                    "actual_loss_pct": _pct(base - act, base), "per_exporter": per},
-            "predicted": predicted, "actual": actual, "importers": imp, "suppliers": sup,
-            "agreement": {"importer_corr": corr, "importer_mae": mae, "supplier_overlap": len(set(pred_top) & set(real_top)),
-                          "supplier_top": len(pred_top)}}
-
-
-def scenario(codes, names, W0, reductions, surge, newlinks, routes=None, offline=None, later=None):
+def scenario(codes, names, W0, reductions, surge, newlinks, routes=None, offline=None):
     """Cut the exports of the given countries (reductions: code -> fraction 0..1) and reroute.
     routes: (exporter_code, importer_code | None) -> (reduction, redirect); banned routes cannot regrow while rerouting,
-    None = the exporter's whole row (same as a country cut). offline: importer codes whose demand disappears.
-    later: year -> (codes, W) of every loaded year after the base year; adds "backtest" (per year, string keys) comparing the
-    modelled shock with what the real network of that year shows, holding demand at the base year's."""
+    None = the exporter's whole row (same as a country cut). offline: importer codes whose demand disappears."""
     n = W0.shape[0]
     idx = {int(c): k for k, c in enumerate(codes)}
     D, X = W0.sum(0), W0.sum(1)
@@ -439,10 +380,4 @@ def scenario(codes, names, W0, reductions, surge, newlinks, routes=None, offline
            "local": {"customers": int(cust.sum()), **group(cust)},
            "others": {"countries": int(others.sum()), **group(others)},
            "spillover": [{"code": int(codes[j]), "name": names[j], "demand": float(D[j]), "residual_pct": nz(pct[j])} for j in spill]}
-    if later:
-        predicted = {"direct_unmet": pre[0], "residual_unmet": post[0], "customers_unmet": out["local"]["unmet_pct"],
-                     "others_unmet": out["others"]["unmet_pct"], "retained": post[2], "recovered_pct": out["recovered_pct"]}
-        out["backtest"] = {str(y): {"to": int(y), **_backtest(codes, names, W0, Wd, align(codes, c, Wc), D, De, X, resid, gain, cust, others,
-                                                              cutm | block.any(1), countries, predicted)}
-                           for y, (c, Wc) in later.items()}
     return out

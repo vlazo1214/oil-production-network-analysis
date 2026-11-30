@@ -1,7 +1,7 @@
 /* ============ 4. SHOCK ============ */
 const SCY = new Set(), SCSEL = new Map();   // chosen years; chosen exporters (code → name, insertion ordered)
 const SCEV = new Set();                     // chosen real-world event ids
-let SC, scYear, scBt, scRealBase, SCG = [], EVS = [];     // EVS: event catalogue from /api/events, chronological; scBt: comparison year of the backtest panel
+let SC, scYear, SCG = [], EVS = [];     // EVS: event catalogue from /api/events, chronological
 let scDefaultSel = true;                     // manual selection is still the untouched Russia preset
 const SC_METRICS = [   // rows of the era comparison; hb = higher is better
   { k: 'Demand still unmet worldwide', get: d => d.residual_unmet, hb: false },
@@ -137,7 +137,7 @@ function runShock() {
       api('scenario', { years, countries: sel.map(c => ({ code: c.code, reduction: red })), events: evs.map(e => e.id), surge, newlinks }),
       api('sensitivity', { years, mode: 'node', surge, newlinks, top: 15, focus_k: 10 }).catch(e => ({ error: e.message }))]);
     SC = { sel, red, evs, res: res.results, sens: sens.results || null, sensErr: sens.error || '' };
-    const ys = Object.keys(SC.res).sort(); scYear = ys.at(-1); scBt = scRealBase = null;
+    const ys = Object.keys(SC.res).sort(); scYear = ys.at(-1);
     $('#sc-out').hidden = false;
     seg('#sc-year', ys.map(y => ({ v: y, label: y })), scYear, y => { scYear = y; renderShockYear(); });
     renderShock(); $('#sc-out').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -170,7 +170,7 @@ function renderShock() {
     { label: SC.evs.length ? 'Buyers on the affected routes' : 'Customers of the cut countries', backgroundColor: '#f2a33a', borderRadius: 3, data: ys.map(y => R[y].local?.unmet_pct ?? 0) },
     { label: 'All other importers', backgroundColor: '#b79cf2', borderRadius: 3, data: ys.map(y => R[y].others?.unmet_pct ?? 0) }] },
     options: { scales: { y: { title: { display: true, text: '% of demand still unmet after adjusting' }, beginAtZero: true } } } });
-  renderShockYear(); renderScReal();
+  renderShockYear();
 }
 
 /* ---------- eras: before the fighting, after it, and over the whole period ---------- */
@@ -203,49 +203,6 @@ function renderScEras(R, ys) {
 function renderShockYear() {
   $$('#scenario .sc-yr').forEach(e => e.textContent = scYear);
   renderShockBars(); renderScSens();
-}
-
-/* ---------- prediction vs. reality: the shock replayed against a later year's real network ---------- */
-function renderScReal() {
-  const el = $('#sc-real'), froms = Object.keys(SC.res).filter(y => Object.keys(SC.res[y].backtest || {}).length).sort();
-  charts['sc-real-imp']?.destroy(); delete charts['sc-real-imp'];
-  el.hidden = false;
-  const lead = `<h2>Prediction vs. what actually happened</h2>
-    <p class="hint">The data is yearly, so “what actually happened” is the real trade network of a later year compared with the year the shock is applied to; real-time tracking is not possible with this data. Real numbers also contain changes in demand, prices and other events, so differences are not model errors alone.</p>`;
-  if (!froms.length) { el.innerHTML = lead + '<p class="hint">No later year exists to compare against. Run the shock for an earlier year as well to see the comparison.</p>'; return; }
-  if (!froms.includes(scRealBase)) scRealBase = froms.includes(String(SC.evs[0]?.test_year)) ? String(SC.evs[0].test_year) : froms[0];
-  const by = scRealBase, bts = SC.res[by].backtest, later = Object.keys(bts).sort();
-  const head = lead + `<div class="toolbar tight"><div class="field"><span class="lbl">Shock applied to</span><div class="seg" id="sc-real-from"></div></div></div>`;
-  if (!later.includes(scBt)) scBt = later.at(-1);
-  const b = bts[scBt], c = b.cut, p = b.predicted, a = b.actual, ag = b.agreement || {};
-  const note = SC.evs.length ? 'The real data already contains the chosen events, so the right-hand side shows how those routes really fared.'
-    : 'The real world did not actually cut these exporters, so reality shows what happened to the same routes anyway.';
-  const verdict = (x, y, hb) => { const d = y - x; return Math.abs(d) < .05 ? 'matches' : (d > 0) === hb ? 'model too pessimistic' : 'model too optimistic'; };
-  const ROWS = [['direct_unmet', 'Unmet demand before the market adjusts', false], ['residual_unmet', 'Unmet demand after the market adjusts', false],
-    ['customers_unmet', `Unmet demand of ${scCust()}`, false], ['others_unmet', 'Unmet demand of all other importers', false],
-    ['retained', 'Oil still delivered overall', true], ['recovered_pct', 'Lost oil replaced by other exporters', true]];
-  const col = (title, key, extra) => `<div class="rc-col"><h3>${title}</h3>${extra}${ROWS.map(([k, label, hb]) => `<div class="rc-row"><span>${label}</span><b>${fmt(b[key][k], 1)}%</b>${key === 'actual' ? `<span class="rc-d">${scDelta(p[k], a[k], hb)}<small>${verdict(p[k], a[k], hb)}</small></span>` : ''}</div>`).join('')}</div>`;
-  const exp = c.per_exporter || [], imps = b.importers || [], sups = b.suppliers || [];
-  const corr = ag.importer_corr == null ? 'There are too few customers to compare predicted and real shortfalls' : `Predicted and real shortfalls correlate at r = ${fmt(ag.importer_corr, 2)}`,
-    mae = ag.importer_mae == null ? '' : `, differing by ${fmt(ag.importer_mae, 1)} percentage points on average (weighted by demand)`,
-    ov = ag.supplier_top ? `; ${ag.supplier_overlap} of the model’s ${ag.supplier_top} biggest gap-fillers were among the 5 exporters that really grew most` : '';
-  el.innerHTML = head + `<div class="toolbar tight"><div class="field"><span class="lbl">Compare ${by} with</span><div class="seg" id="sc-real-to"></div></div></div>
-    <p class="hint">${note} Total world flow was ${scSigned(b.volume_change_pct)}% in ${scBt} compared with ${by}.</p>
-    <div class="rc-cols">
-      ${col('Model predicted', 'predicted', `<div class="rc-cut"><span>Volume lost on the shocked routes</span><b>${fmt(c.modelled_loss_pct, 1)}%</b><small>${vol(c.modelled_loss)} of ${vol(c.baseline)} ${UNIT.label}</small></div>`)}
-      ${col('Reality', 'actual', `<div class="rc-cut"><span>Volume really lost on the same routes</span><b>${fmt(c.actual_loss_pct, 1)}%</b><small>${vol(c.actual)} of ${vol(c.baseline)} ${UNIT.label} remained in ${scBt}</small></div>`)}
-    </div>
-    <p class="insight rc-agree">${corr}${mae}${ov}.</p>
-    ${exp.length ? `<h3 class="sub">Cut exporters: modelled vs. real loss</h3><div class="scroll"><table><tr><th>Exporter</th><th>Base volume (${UNIT.label})</th><th>Modelled loss</th><th>Real loss</th><th>Real volume in ${scBt} (${UNIT.label})</th></tr>${exp.map(e => `<tr><td>${esc(e.name)}</td><td>${vol(e.baseline)}</td><td>${fmt(e.modelled_loss_pct, 1)}%</td><td>${fmt(e.actual_loss_pct, 1)}%</td><td>${vol(e.actual)}</td></tr>`).join('')}</table></div>` : ''}
-    ${imps.length ? `<h3 class="sub">Importers: predicted vs. real shortfall</h3><p class="hint">● marks importers that bought directly from the cut countries. Real shortfall is demand that ${scBt} imports did not cover.</p><div class="chart tall"><canvas id="sc-real-imp"></canvas></div>` : ''}
-    <h3 class="sub">Who filled the gap: predicted vs. real</h3>
-    ${sups.length ? `<div class="scroll"><table><tr><th>Exporter</th><th>Model: extra (${UNIT.label})</th><th>Model rank</th><th>Reality: extra (${UNIT.label})</th><th>Real rank</th></tr>${sups.map(s => `<tr class="${s.predicted_rank && s.actual_rank ? 'rc-hit' : ''}"><td>${esc(s.name)}${s.predicted_rank && s.actual_rank ? ' ✓' : ''}</td><td>${vol(s.predicted_extra)} <small>${scSigned(s.predicted_extra_pct)}%</small></td><td>${s.predicted_rank ? '#' + s.predicted_rank : '–'}</td><td>${vol(s.actual_extra)} <small>${scSigned(s.actual_extra_pct)}%</small></td><td>${s.actual_rank ? '#' + s.actual_rank : '–'}</td></tr>`).join('')}</table></div><p class="hint">✓ = named by the model and among the real top 5 gainers. Ranks cover the top 5 of each list; “–” means not in it.</p>` : '<p class="hint">Neither the model nor the real data shows an exporter outside the cut group gaining volume.</p>'}`;
-  seg('#sc-real-from', froms.map(y => ({ v: y, label: y })), by, y => { scRealBase = y; scBt = null; renderScReal(); });
-  seg('#sc-real-to', later.map(y => ({ v: y, label: y })), scBt, y => { scBt = y; renderScReal(); });
-  if (imps.length) draw('sc-real-imp', { type: 'bar', data: { labels: imps.map(i => i.customer ? i.name + ' ●' : i.name), datasets: [
-    { label: 'Predicted shortfall', backgroundColor: '#45c0d0', borderRadius: 3, data: imps.map(i => i.predicted_pct) },
-    { label: `Real shortfall in ${scBt}`, backgroundColor: '#f2a33a', borderRadius: 3, data: imps.map(i => i.actual_pct) }] },
-    options: { indexAxis: 'y', scales: { x: { beginAtZero: true, max: 100, title: { display: true, text: '% of the importer’s base-year demand' } } } } });
 }
 function renderShockBars() {
   const d = SC.res[scYear]; if (!d) return;

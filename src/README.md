@@ -40,18 +40,6 @@ Russia and Ukraine are found by name (falling back to codes 643 / 804).
   and may sell freed barrels elsewhere; offline importers (e.g. Ukraine's refineries) lose their demand. `observed` gives the actual
   yearly flow on each event's routes. Rerouting is shortage-driven, so freed Russian barrels only go to importers left short; the
   real shift of Russian crude to India, China and Türkiye shows in `observed` data, not in the simulation.
-- **Simulation vs. what actually happened** (Robustness and Supply shock tabs): the data is one network per year (BACI is annual), so a
-  within-year or real-time comparison is **not possible**; "reality" is the real network of a later year measured against the base year
-  the simulation starts from, with the base-year demand as the yardstick (shortfall = base imports minus real imports, floored at 0).
-  - `/api/robustness/reality` (`server/reality.py`): for each pair of chosen years, the real whole-network outcome (unmet, countries short,
-    volume delivered, connected core; `unmet_adj` only lowers the demand baseline when total trade shrank), a *hindsight* removal order
-    (exporters or routes ranked by the volume they really lost) simulated as full removals next to what their customers really lost, and
-    the biggest real losers/gainers. The UI also shows which removal level of each chosen strategy matches the real damage.
-  - `/api/scenario` adds `backtest[laterYear]` to every year's result (`sim._backtest`): modelled vs. real loss on the shocked routes,
-    predicted vs. real headline numbers, per-importer shortfall, predicted vs. real gap-fillers, and agreement (correlation, mean error,
-    top-5 supplier overlap).
-  - Real numbers include everything else that changed (demand, prices, other events), so gaps are not model error alone. Countries are
-    aligned by code (`server/align.py`); countries absent from the base year are ignored.
 - **Eras analysis:** each year is analysed separately and compared in pairs: 2021 vs 2022 (before the fighting), 2023 vs 2024 (after),
   and 2021 vs 2024 (overall change). The pairing is done in the UI from per-year results.
 - Removing an importer also removes its demand, so read "unmet demand" together with "volume delivered".
@@ -78,4 +66,4 @@ circles or markers, only land, links and labels.
 - Entries with no location (e.g. "Free Zones", "Areas, nes", "Bunkers") are listed under the map with their share of
   flow; they still count in every statistic. If a real country is missing, add its spelling to `PAIRS` in `web/public/geo.js`.
 
-API: `GET /api/status|summary|countries|network?year=|country?year=&code=`, `GET /api/groups`, `GET /api/events`, `POST /api/robustness|robustness/reality|scenario|sensitivity`.
+API: `GET /api/status|summary|countries|network?year=|country?year=&code=`, `GET /api/groups`, `GET /api/events`, `POST /api/robustness|scenario|sensitivity`.
