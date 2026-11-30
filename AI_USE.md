@@ -58,11 +58,11 @@ i have a crude oil data from the years 2021 to 2024 from the CEPII-BACI database
 
 i mainly would like to focus on testing network robustness with both node and edge removal. another aspect of focus would be general network analysis (centrality metrics, topology). robustness testing and simulations should be implemented while holding all other countries' consumption rates fixed.
 
-## Mintra's Individual AI Use and Contributions
+# Mintra's Individual AI Use and Contributions
 
 I used ChatGPT to assist with Julia coding, debugging, code organization, understanding network science concepts, exploring analytical methods, and refining the interpretation of results.
 
-### Cases where AI was misleading or unhelpful
+# Cases where AI was misleading or unhelpful
 
 **1. Unnecessary analytical complexity**
 
